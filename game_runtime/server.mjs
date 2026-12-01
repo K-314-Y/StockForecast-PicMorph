@@ -363,6 +363,7 @@ async function getBody(req, limit = MAX_REQUEST, parse = JSON.parse) {
 
 export function createGameServer({store = createGrowthStore(), loadSnapshot,
                                   predict = pythonPredict, historicalPredict = pythonHistoricalPredict,
+                                  quickPracticeSnapshot = null, quickPracticePredict = null,
                                   historicalBatchPredict = pythonMarketBatchPredict,
                                   adjustedSplitPredict = pythonAdjustedSplitPredict,
                                   companionStore = createCompanionStore(),
@@ -434,6 +435,15 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
     return registrationContent({timestamp,context,revisions:labRevisions(snapshot,companion),original,baseline,analysis,fingerprints});
   }
   loadSnapshot ??= () => loadLocalSnapshot(store);
+  if (quickPracticeSnapshot !== null && typeof quickPracticeSnapshot !== 'function') {
+    throw Error('Invalid quickPracticeSnapshot injection');
+  }
+  if (quickPracticePredict !== null && typeof quickPracticePredict !== 'function') {
+    throw Error('Invalid quickPracticePredict injection');
+  }
+  const hasQuickPracticeOverride = quickPracticeSnapshot !== null || quickPracticePredict !== null;
+  const readQuickPracticeSnapshot = quickPracticeSnapshot ?? loadSnapshot;
+  const runQuickPracticePredict = quickPracticePredict ?? predict;
   let inFlight = 0;
   const tickets = new Map();
   const TICKET_TTL_MS = 10 * 60 * 1000;
@@ -1101,6 +1111,17 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       if (!script && chatgptClient !== null) {
         body = Buffer.from(body.toString('utf8').replace('data-chatgpt-session="disabled"', 'data-chatgpt-session="enabled"'));
       }
+      if (!script && process.platform !== 'linux') {
+        body = Buffer.from(body.toString('utf8')
+          .replace('<a href="/accessory-analysis.html">装備の分析ルールを設定する</a>', '装備の分析ルール設定はLinux専用のため、Windowsプレビューでは利用できません。')
+          .replace('<a href="/accessory-analysis.html">装飾品の分析重みを比較する（実験）</a>', '装飾品の分析重み比較（実験）はLinux専用のため、Windowsプレビューでは利用できません。'));
+      }
+      if (!script && hasQuickPracticeOverride) {
+        body = Buffer.from(body.toString('utf8').replace(
+          '<form id="quickForm" novalidate>',
+          '<p id="windowsQuickPracticeNotice" class="simple-risk" role="note">Windowsプレビュー簡易デモ：この環境のかんたん練習はLinux本番のPython予測エンジンを使わず、固定モデルと簡易ルールによる架空相場のデモ試算のみを行います（実相場の予測や本番の予測機能は動作していません）。</p>\n <form id="quickForm" novalidate>'
+        ));
+      }
       res.writeHead(200, {'Content-Type': script ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8',
         'Content-Length': body.length, 'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
@@ -1155,7 +1176,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
             throw failure('この環境では装備の分析を使えません',422);
         }
         const leverage = payload.leverage ?? 1;
-        const snapshot = await loadSnapshot();
+        const snapshot = await readQuickPracticeSnapshot();
         const companion = await companionStore.read();
         const originals = modelPlanFromSnapshot(snapshot,null);
         const baseline = payload.model_id === 'self' ?
@@ -1165,10 +1186,10 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
         const scenarioKind = Object.hasOwn(payload,'scenario_token') ? 'replay' : 'new';
         const scenarioToken = payload.scenario_token ?? 'v1_'+randomBytes(8).toString('hex');
         // The bridge hashes base_model for provenance. Only the mine slot uses the rule.
-        const plan = await predict({...originals,...(analysis ? {base_model:baseline} : {}),
+        const plan = await runQuickPracticePredict({...originals,...(analysis ? {base_model:baseline} : {}),
           models:{...originals.models,mine:analysis?.candidate ?? baseline},
           scenario_token:scenarioToken});
-        const after = await loadSnapshot();
+        const after = await readQuickPracticeSnapshot();
         const currentCompanion = await companionStore.read();
         if(REVISIONS.some(key=>snapshot[key]!==after[key]) ||
            companion.revision !== currentCompanion.revision) {
@@ -1233,7 +1254,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
           steps:result.decisions.length,
           real_market:false, persisted:false, order_placed:false,
           xp_awarded:false,
-          notice:'統計的に架空の価格です。現実的な市場再現やバックテストではありません。架空相場の終値ベースで損益倍率を試算しています。資金が0になれば途中終了し復活しません。実際の強制決済とは異なり、所持コインも注文も変更しません。',
+          notice:(hasQuickPracticeOverride ? '【Windowsプレビュー簡易デモ】Linux本番のPython予測エンジンではなく、固定モデルと簡易ルールによる架空相場のデモ試算です（本番の予測機能は動作していません）。 ' : '') + '統計的に架空の価格です。現実的な市場再現やバックテストではありません。架空相場の終値ベースで損益倍率を試算しています。資金が0になれば途中終了し復活しません。実際の強制決済とは異なり、所持コインも注文も変更しません。',
           ...(accessorySummary ? {accessory_analysis:accessorySummary} : {}),
         });
       }

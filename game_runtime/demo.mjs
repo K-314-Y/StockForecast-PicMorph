@@ -365,7 +365,9 @@ function refreshHatchIdle(message) {
 }
 
 $('hatchIdleToggle')?.addEventListener('click', async () => {
-  if ($('hatchIdleToggle').disabled) return;
+  const button = $('hatchIdleToggle');
+  if (button.disabled) return;
+  const hadFocus = document.activeElement === button;
   // Modes are mutually exclusive; cancel even an in-flight parts download.
   releaseHatchPartsPreview();
   refreshHatchParts();
@@ -375,6 +377,20 @@ $('hatchIdleToggle')?.addEventListener('click', async () => {
     refreshHatchIdle();
     return;
   }
+
+  const restoreFocus = () => {
+    if (!hadFocus || button.disabled || button.isConnected === false || button.hidden) return;
+    const active = document.activeElement;
+    if (!active || (active !== document.body && active.tagName?.toUpperCase() !== 'BODY')) return;
+    if (typeof button.closest === 'function' && button.closest('[hidden], [inert]')) return;
+    if (typeof getComputedStyle === 'function') {
+      const style = getComputedStyle(button);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return;
+    }
+    if (typeof button.checkVisibility === 'function' && !button.checkVisibility({visibilityProperty: true})) return;
+    if (typeof button.getClientRects === 'function' && button.getClientRects().length === 0) return;
+    button.focus?.({preventScroll: true});
+  };
 
   const preview = {url: ''};
   hatchIdlePreview = preview;
@@ -395,10 +411,12 @@ $('hatchIdleToggle')?.addEventListener('click', async () => {
     preview.url = url;
     url = undefined;
     refreshHatchIdle();
+    restoreFocus();
   } catch {
     if (hatchIdlePreview !== preview) return;
     hatchIdlePreview = null;
     refreshHatchIdle('デモ画像を表示できません。通常のchibiで遊べます。');
+    restoreFocus();
   } finally {
     if (url) URL.revokeObjectURL(url);
   }
