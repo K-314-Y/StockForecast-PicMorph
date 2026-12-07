@@ -1,4 +1,6 @@
 /** Game's optional read-only fair comparison panel. Never asks for XP or writes models. */
+import {loadActiveAvatarPortrait} from './generated-avatar.mjs';
+
 const $ = id=>document.getElementById(id);
 const SLOTS=['mine','owl','turtle'];
 const SELECTS={mine:'arenaMine',owl:'arenaOwl',turtle:'arenaTurtle'};
@@ -61,7 +63,23 @@ async function loadModels(){
     status('学習版を取得できません: '+error.message+'。既存の選択で比較できます。');
   }finally{busy=false;controls();}
 }
-function buildAvatar(fighter){
+function isOwnModel(fighter){
+  return fighter?.slot==='mine' && fighter.choice==='self' &&
+    (fighter.kind==='authored_companion' || fighter.kind==='standard_mine');
+}
+async function loadOwnArtwork(){
+  const portrait=await loadActiveAvatarPortrait(AbortSignal.timeout(8000)).catch(()=>null);
+  if(portrait)return {portrait};
+  try {
+    const response=await fetch('/api/artwork',{signal:AbortSignal.timeout(8000)});
+    if(!response.ok)return null;
+    const record=await response.json();
+    if(record?.slots?.base?.exists===true && Number.isSafeInteger(record.revision) && record.revision>0)
+      return {src:'/api/artwork/image/base?revision='+record.revision};
+  } catch {}
+  return null;
+}
+function buildAvatar(fighter,ownArtwork){
   const persona=fighter.persona;
   const root=document.createElement('div');
   root.className='arena-avatar';
@@ -84,13 +102,25 @@ function buildAvatar(fighter){
   const bangs=document.createElement('div');bangs.className='av-bangs';
   const ribbon=document.createElement('div');ribbon.className='av-ribbon';
   root.append(hair,outfit,face,bangs,ribbon);
-  // Only the user's own authored model can wear their uploaded artwork.
-  // A trained version uses its own blueprint image, never the global artwork.
-  const ownArtwork=fighter.slot==='mine' && fighter.choice==='self' &&
-    (fighter.kind==='authored_companion' || fighter.kind==='standard_mine');
+  const own=isOwnModel(fighter);
   const trainedArtwork=fighter.kind==='trained_practice_only' &&
     /^bp_[a-f0-9]{32}$/.test(fighter.source_draft_id||'');
-  if(ownArtwork || trainedArtwork){
+  function loaded(label){
+    root.dataset.artwork='loaded';
+    root.setAttribute('aria-label',fighter.name+'。'+persona.label+'の予測モデル。'+label);
+  }
+  function fallback(){
+    root.dataset.artwork='fallback';
+    root.setAttribute('aria-label',fighter.name+'。'+persona.label+
+      'の予測モデル。簡易2Dキャラを表示中');
+  }
+  const src=trainedArtwork ? '/api/appearance/image/'+fighter.source_draft_id : own && ownArtwork?.src;
+  if(own && ownArtwork?.portrait){
+    ownArtwork.portrait.className='av-image';
+    ownArtwork.portrait.setAttribute('aria-hidden','true');
+    root.append(ownArtwork.portrait);
+    loaded('登録キャラを表示中');
+  } else if(src){
     const portrait=document.createElement('img');
     portrait.className='av-image';
     // The parent already has role=img and an accessible name.
@@ -99,21 +129,14 @@ function buildAvatar(fighter){
     portrait.decoding='async';
     portrait.width=106;
     portrait.height=146;
-    portrait.onload=()=>{
-      root.dataset.artwork='loaded';
-      root.setAttribute('aria-label',fighter.name+'。'+persona.label+
-        'の予測モデル。保存したイラストを表示中');
-    };
+    portrait.onload=()=>loaded('保存したイラストを表示中');
     portrait.onerror=()=>{
       portrait.remove();
-      root.dataset.artwork='fallback';
-      root.setAttribute('aria-label',fighter.name+'。'+persona.label+
-        'の予測モデル。イラスト未登録のため簡易2Dキャラを表示中');
+      fallback();
     };
-    portrait.src=ownArtwork ? '/api/artwork/image/base' :
-      '/api/appearance/image/'+fighter.source_draft_id;
+    portrait.src=src;
     root.append(portrait);
-  }
+  } else if(own)fallback();
   return root;
 }
 function dayReaction(fighter,prevPrice,nextPrice,signal){
@@ -187,7 +210,7 @@ function drawChart(data){
   label('高 '+coins(high),56,23);
   label('低 '+coins(low),330,23);
 }
-function showResult(data) {
+function showResult(data,ownArtwork) {
   if(data?.mode!=='PRACTICE_SYNTHETIC_ONLY'||data.comparison_only!==true||
      data.xp_awarded!==false||data.gear_applied!==false||
      data.period_steps!==12||!Array.isArray(data.prices)||data.prices.length!==13||
@@ -220,7 +243,7 @@ function showResult(data) {
     const f=data.fighters[slot];
     const article=document.createElement('article');
     article.className='arena-fighter';
-    const avatar=buildAvatar(f);
+    const avatar=buildAvatar(f,ownArtwork);
     const info=document.createElement('div');
     info.className='arena-fighter-info';
     const title=document.createElement('strong');
@@ -287,7 +310,8 @@ async function compare(){
     if(!SLOTS.every(slot=>data.fighters?.[slot]?.choice===chosen[slot])) {
       throw Error('選択モデルと比較結果が一致しません');
     }
-    showResult(data);
+    const ownArtwork=isOwnModel(data.fighters.mine) ? await loadOwnArtwork() : null;
+    showResult(data,ownArtwork);
     status('比較完了。順位は固定架空12日間の仮想損益によるもので、予測精度の実績ではありません。');
   }catch(error){
     $('arenaOutput').hidden=true;

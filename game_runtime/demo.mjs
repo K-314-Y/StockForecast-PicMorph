@@ -738,6 +738,18 @@ function previewCompanion() {
   $('creatorPreview').textContent = '一時プレビュー：' + (approachLabels[value.approach] || '未選択') +
     'を重視 / 上昇判断時の資金使用率 ' + value.risk_percent + '%。残りは現金で待機。';
 }
+function showQuickCompanion(value) {
+  const option = $('quickSelfModel');
+  if (!option) return;
+  const name = value?.companion?.name;
+  const label = value?.created === false && value.revision === 0 ? '自分のAI（標準AI）' :
+    value?.created === true && Number.isSafeInteger(value.revision) && value.revision > 0 &&
+      typeof name === 'string' && name.trim() ? '自分のAI（相棒：' + name + '）' :
+      '自分のAI（相棒の保存状況を確認できません）';
+  if (option.textContent === label) return;
+  option.textContent = label;
+  option.dispatchEvent?.(new Event('savedcompanionchange'));
+}
 function displayCompanion(value, preserve = '') {
   savedCompanion = value;
   const c = value.companion;
@@ -752,6 +764,7 @@ function displayCompanion(value, preserve = '') {
   }
   previewCompanion();
   showNextBrain();
+  showQuickCompanion(value);
 }
 function showSavedCompanionRules(value) {
   const c = value.companion;
@@ -761,6 +774,7 @@ function showSavedCompanionRules(value) {
     '未作成：予測は標準モデルmine。判断ルールを保存すると自分のルールで練習します。';
 }
 function companionLoadError(error) {
+  showQuickCompanion();
   const message = '相棒を読み込めません。再取得してください。 ' + error.message;
   $('appearanceBasicsStatus').textContent = message;
   $('companionStatus').textContent = message;
@@ -795,6 +809,7 @@ async function saveCompanionGroup(event, group) {
     displayCompanion(value, appearance ? 'prediction' : 'appearance');
     status.textContent = appearance ? '名前と色を保存しました。' : '判断ルールを保存しました。次の練習に反映されます。';
   } catch (error) {
+    showQuickCompanion();
     status.textContent = error.status === 409 ?
       '保存できません。別の画面で相棒が更新されています。この画面の「再取得」で保存済みの値を確認してから保存してください。もう片方の編集中の値は残します。' :
       '保存できません。 ' + error.message;
@@ -819,6 +834,7 @@ async function reloadCompanionGroup(group) {
       '保存済みの名前と色を再取得しました。予測ルールの下書きはそのままです。' :
       '保存済みの予測ルールを再取得しました。名前と色の下書きはそのままです。';
   } catch (error) {
+    showQuickCompanion();
     status.textContent = '保存済み設定を再取得できません: ' + error.message;
   } finally {companionSaving = false; refreshButtons();}
 }

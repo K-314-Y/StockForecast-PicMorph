@@ -27,24 +27,50 @@ function checkedRecord(record) {
   return record;
 }
 
+async function loadPart(id,part,signal) {
+  const response=await fetch(`${CATALOG}/${id}/${part}.png`,{...sameOrigin,signal});
+  if(!response.ok) throw Error('Appearance part unavailable');
+  const blob=await response.blob();
+  signal.throwIfAborted();
+  if(blob.type!=='image/png' || !blob.size || blob.size>512*1024) throw Error('Invalid image');
+  const bitmap=await createImageBitmap(blob);
+  try {
+    signal.throwIfAborted();
+    if(bitmap.width!==ATLAS_WIDTH || bitmap.height!==HEIGHT) throw Error('Invalid atlas dimensions');
+    return {blob,bitmap};
+  } catch(error) {
+    bitmap.close();
+    throw error;
+  }
+}
+
 async function loadParts(id,signal) {
   if(!validId(id)) throw Error('Invalid registered character ID');
   const parts=new Map();
   // Sequential requests stay within the local gallery's validation limit.
   for(const part of PARTS) {
-    const response=await fetch(`${CATALOG}/${id}/${part}.png`,{...sameOrigin,signal});
-    if(!response.ok) throw Error('Appearance part unavailable');
-    const blob=await response.blob();
-    signal.throwIfAborted();
-    if(blob.type!=='image/png' || !blob.size || blob.size>512*1024) throw Error('Invalid image');
-    const bitmap=await createImageBitmap(blob);
-    try {
-      signal.throwIfAborted();
-      if(bitmap.width!==1152 || bitmap.height!==208) throw Error('Invalid atlas dimensions');
-    } finally {bitmap.close();}
+    const {blob,bitmap}=await loadPart(id,part,signal);
+    bitmap.close();
     parts.set(part,blob);
   }
   return parts;
+}
+
+export async function loadActiveAvatarPortrait(signal) {
+  const record=checkedRecord(await json(STATE,signal));
+  // The active-character endpoint confirms membership in the validated catalog.
+  if(!record.available || record.active_demo_id===null)return null;
+  const canvas=document.createElement('canvas');
+  canvas.width=WIDTH;
+  canvas.height=HEIGHT;
+  const ctx=canvas.getContext('2d');
+  if(!ctx)return null;
+  for(const part of ['body','ready']) {
+    const {bitmap}=await loadPart(record.active_demo_id,part,signal);
+    try {ctx.drawImage(bitmap,0,0,WIDTH,HEIGHT,0,0,WIDTH,HEIGHT);}
+    finally {bitmap.close();}
+  }
+  return canvas;
 }
 
 function checkedEquipment(record,id) {

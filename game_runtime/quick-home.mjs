@@ -582,6 +582,7 @@ let busy = false;
 let touched = false;
 const amountField = element('quickAmount');
 const modelField = element('quickModel');
+const selfModelOption = element('quickSelfModel');
 const leverageField = element('quickLeverage');
 const errorField = element('quickError');
 // Native dropdown: all integer settings, without adding another slider.
@@ -790,20 +791,18 @@ async function request(url,body) {
 async function loadModels() {
   try {
     const data=await request('/api/model-shop');
-    const next=[{id:'self',name:'自分のAI（未作成なら標準AI）'}];
+    const next=[selfModelOption];
     for(const model of data.models || []) {
-      if(model.owned && typeof model.id==='string' && typeof model.name==='string')
-        next.push({id:model.id,name:model.name+'（解放済み）'});
+      if(model.owned && typeof model.id==='string' && model.id!=='self' && typeof model.name==='string') {
+        const option=document.createElement('option');
+        option.value=model.id;
+        option.textContent=model.name+'（解放済み）';
+        next.push(option);
+      }
     }
     const prior=modelField.value;
-    modelField.replaceChildren();
-    for(const item of next){
-      const option=document.createElement('option');
-      option.value=item.id;
-      option.textContent=item.name;
-      modelField.append(option);
-    }
-    modelField.value=next.some(x=>x.id===prior)?prior:'self';
+    modelField.replaceChildren(...next);
+    modelField.value=next.some(option=>option.value===prior)?prior:'self';
     if(prior && prior!==modelField.value) {
       if(pending)resetReview();
       else clearReplay();
@@ -822,6 +821,17 @@ function setBusy(next) {
     element(id).disabled=next;
   updateAccessoryControls();
 }
+function renderReviewText({amount,leverage,model_name}){
+  element('quickReviewText').textContent=
+    'AI：'+model_name+' ／ 試算額：'+money(amount)+' C ／ 損益倍率：×'+leverage+
+    ' ／ 試算に使わないコイン：'+money(BALANCE-amount)+
+    ' C。最大損失は'+money(amount)+' C。実際の注文ではなく12日間の練習です。';
+}
+selfModelOption.addEventListener('savedcompanionchange',()=>{
+  if(pending?.model_id!=='self')return;
+  pending.model_name=selfModelOption.textContent;
+  renderReviewText(pending);
+});
 element('quickForm').addEventListener('submit',event=>{
   event.preventDefault();
   if(busy)return;
@@ -836,10 +846,7 @@ element('quickForm').addEventListener('submit',event=>{
   if(!option) return;
   pending={amount,leverage,model_id:modelField.value,model_name:option.textContent};
   clearAccessoryChoice();
-  element('quickReviewText').textContent=
-    'AI：'+pending.model_name+' ／ 試算額：'+money(amount)+' C ／ 損益倍率：×'+leverage+
-    ' ／ 試算に使わないコイン：'+money(BALANCE-amount)+
-    ' C。最大損失は'+money(amount)+' C。実際の注文ではなく12日間の練習です。';
+  renderReviewText(pending);
   element('quickReviewRisk').textContent=riskText(amount,leverage);
   element('quickReview').hidden=false;
   element('quickResult').hidden=true;
@@ -897,7 +904,8 @@ function revealResult(value,ordered) {
   const isSelf=ordered.model_id==='self' && (value.model_id===undefined || value.model_id==='self');
   const resultModelName=isSelf &&
     typeof value.companion_name==='string' && value.companion_name.trim() ?
-    '自分のAI（相棒：'+value.companion_name+'）' : ordered.model_name;
+    '自分のAI（相棒：'+value.companion_name+'）' :
+    isSelf && value.model_id==='self' && value.companion_name===null ? '自分のAI（標準AI）' : ordered.model_name;
   summary.textContent='今回のAI：'+resultModelName+' ／ 試算額：'+money(ordered.amount)+' C ／ '+
     (ordered.leverage===1 ? '損益倍率：×1 ／ 損益：' :
       '同じAI・同じ相場・同じ試算額で、通常（×1）の損益：'+
