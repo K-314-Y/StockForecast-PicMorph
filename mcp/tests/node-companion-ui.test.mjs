@@ -10,6 +10,7 @@ class Element {
   set innerHTML(value){throw Error('HTML insertion forbidden');}
   setAttribute(key,value){this.attributes[key]=value;}
   addEventListener(key,fn){this.handlers[key]=fn;}
+  dispatchEvent(event){this.handlers[event.type]?.(event);}
   replaceChildren(...nodes){this.children=nodes;}
   append(node){this.children.push(node);}
   async fire(name='click'){await this.handlers[name]?.({preventDefault(){}});}
@@ -41,12 +42,46 @@ async function mount({created=false,beforeLoad,beforeSave}={}) {
     return {ok:true,json:async()=>value};
   };
   get('adventureMode').value='solo';
-  runInNewContext(script,{document:{getElementById:get,createElement:()=>new Element()},fetch});
+  runInNewContext(script,{document:{getElementById:get,createElement:()=>new Element()},fetch,Event});
   await new Promise(r=>setImmediate(r));
   return {get,calls,fire:(id,event)=>get(id).fire(event),
+    resetSaved:()=>{saved={revision:0,created:false,companion:{...defaults}};},
     updateSaved:edits=>{saved={revision:saved.revision+1,created:true,companion:{...saved.companion,...edits}};}};
 }
 const companionWrites=calls=>calls.filter(call=>call.path==='/api/companion'&&call.body).map(call=>call.body);
+
+test('quick self label follows the saved companion through edits, save, reload, failure and reset',async()=>{
+  let readError=false;
+  const {get,fire,updateSaved,resetSaved}=await mount({beforeLoad:()=>{
+    if(readError)throw Error('read failed');
+  }});
+  const option=get('quickSelfModel');
+  const labels=[];
+  option.addEventListener('savedcompanionchange',()=>labels.push(option.textContent));
+  assert.equal(option.textContent,'自分のAI（標準AI）');
+  get('creatorName').value='QA Companion';
+  await fire('creatorName','input');
+  assert.equal(option.textContent,'自分のAI（標準AI）');
+  await fire('appearanceBasicsForm','submit');
+  get('creatorApproach').value='reversion';
+  get('creatorRisk').value='60';
+  await fire('companionForm','submit');
+  assert.equal(option.textContent,'自分のAI（相棒：QA Companion）');
+  updateSaved({name:'再取得した相棒'});
+  await fire('reloadCompanion');
+  readError=true;
+  await fire('reloadAppearanceBasics');
+  resetSaved();
+  readError=false;
+  await fire('reloadCompanion');
+  assert.deepEqual(labels,['自分のAI（相棒：QA Companion）','自分のAI（相棒：再取得した相棒）',
+    '自分のAI（相棒の保存状況を確認できません）','自分のAI（標準AI）']);
+
+  const unavailable=await mount({beforeLoad:()=>{throw Error('initial read failed');}});
+  assert.match(unavailable.get('quickSelfModel').textContent,/保存状況を確認できません/);
+  const saved=await mount({created:true});
+  assert.equal(saved.get('quickSelfModel').textContent,'自分のAI（相棒：私の相棒）');
+});
 
 test('initial companion restores form and permits default play without silently saving',async()=>{
   const {get,calls,fire}=await mount();

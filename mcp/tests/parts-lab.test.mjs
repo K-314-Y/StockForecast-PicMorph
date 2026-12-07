@@ -3,12 +3,21 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createContext,runInContext} from 'node:vm';
 import {createGameServer} from '../../game_runtime/server.mjs';
+import {extractCharacterZip} from '../../game_runtime/parts-lab/zip-import.mjs';
 
 const pagePath = new URL('../../game_runtime/parts-lab/preview.html',import.meta.url);
 const scriptPath = new URL('../../game_runtime/parts-lab/preview.js',import.meta.url);
 const html = await readFile(pagePath,'utf8');
 const script = await readFile(scriptPath,'utf8');
 const zipImporter = await readFile(new URL('../../game_runtime/parts-lab/zip-import.mjs',import.meta.url),'utf8');
+
+test('ZIP import distinguishes missing, empty and malformed archives from files over 12 MB',async()=>{
+  for(const file of [null,new Blob(),new Blob(['short']),new Blob([new Uint8Array(22)])])
+    await assert.rejects(extractCharacterZip(file),{message:'ZIP形式が正しくありません。'});
+  await assert.rejects(extractCharacterZip({size:12*1024*1024+1,
+    arrayBuffer(){assert.fail('oversized files must be rejected before reading');}}),
+  {message:'ZIPファイルは12MB以下にしてください。'});
+});
 
 test('local PNG parts lab has independently accessible, fixed-path, safe read-only pages',async()=>{
   const server=createGameServer();

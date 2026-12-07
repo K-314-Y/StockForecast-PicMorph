@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp, readFile, writeFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {runInNewContext} from 'node:vm';
 import {createModelShopStore} from '../../game_runtime/model-shop.mjs';
 import {createGameServer,pythonPredict} from '../../game_runtime/server.mjs';
 
@@ -41,6 +42,30 @@ async function serverWith(shop,fn){
   try{await fn('http://127.0.0.1:'+server.address().port);}
   finally{await new Promise(resolve=>server.close(resolve));}
 }
+test('shop UI reports whether a successful purchase newly unlocked the model',async()=>{
+  const script=await readFile(new URL('../../game_runtime/model-shop-ui.mjs',import.meta.url),'utf8');
+  const model={id:'demo_trend',name:'トレンド',price:80,owned:false};
+  for(const [purchase_status,message] of [
+    ['unlocked','トレンドを解放しました。更新後も追加料金はありません。残高: 120 コイン。'],
+    ['already_owned','トレンドはすでに解放済みです。コインは消費していません。残高: 120 コイン。'],
+  ]){
+    const nodes={shopStatus:{},shopBalance:{},shopCatalog:{append(){},replaceChildren(){}}};
+    let buy;
+    await runInNewContext(script,{
+      document:{getElementById:id=>nodes[id],createElement:()=>({
+        append(){},
+        addEventListener(type,listener){
+          if(this.textContent==='80 コインで解放')buy=listener;
+        },
+      })},
+      fetch:async url=>({ok:true,json:async()=>url==='/api/model-shop'
+        ? {revision:0,coins:200,models:[model]}
+        : {revision:1,coins:120,models:[{...model,owned:true}],purchase_status}}),
+    });
+    await buy();
+    assert.equal(nodes.shopStatus.textContent,message,purchase_status);
+  }
+});
 test('model identity license: one purchase, never per-version, no repeat charge',async()=>{
   await temporary(async file=>{
     const shop=createModelShopStore({file});

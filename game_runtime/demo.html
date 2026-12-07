@@ -436,7 +436,7 @@ select{max-width:100%;background:#111c31;border:1px solid #6c809c;color:#fff;bor
  <form id="quickForm" novalidate>
   <div class="simple-fields">
    <label for="quickModel">① 練習に使うAIを選択
-    <select id="quickModel" name="model" required aria-describedby="quickModelHelp"><option value="self">自分のAI（未作成なら標準AI）</option></select>
+    <select id="quickModel" name="model" required aria-describedby="quickModelHelp"><option id="quickSelfModel" value="self">自分のAI</option></select>
    </label>
    <div class="actions simple-model-actions"><button id="quickShop" type="button" aria-controls="advancedEntry">デモAIをショップで探す</button></div>
    <p id="quickModelHelp" class="simple-hint">自分のAIは無料です。デモAIはショップ専用のコインで解放できます。</p>
