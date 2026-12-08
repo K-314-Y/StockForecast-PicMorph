@@ -25,8 +25,8 @@ const context={AbortSignal,document:{
   createElement:tag=>new Element(tag),
   createElementNS:(_,tag)=>new Element(tag),
 }};
-runInNewContext(generated.replace(/^import .*\n/m,'').replace(/^export /gm,''),context);
-runInNewContext(script.replace(/^import .*\n/m,''),context);
+runInNewContext(generated.replace(/^import [^\r\n]*\r?\n/m,'').replace(/^export /gm,''),context);
+runInNewContext(script.replace(/^import [^\r\n]*\r?\n/m,''),context);
 const avatar=runInNewContext('buildAvatar',context);
 const loadOwnArtwork=runInNewContext('loadOwnArtwork',context);
 const fighter=(slot,choice,kind,source_draft_id=null)=>({
