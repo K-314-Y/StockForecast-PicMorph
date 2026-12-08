@@ -3,7 +3,7 @@ import {realpathSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createGameServer} from '../game_runtime/server.mjs';
-import {createWindowsQuickPracticePlan,createWindowsQuickPracticeSnapshot} from './windows-quick-practice-demo.mjs';
+import {createWindowsAdvancedSnapshot,createWindowsQuickPracticePlan,createWindowsQuickPracticeSnapshot} from './windows-quick-practice-demo.mjs';
 
 // Linux's protected active-character store requires procfs/POSIX ownership.
 // The Windows viewer deliberately uses an unsaved, default visual selection.
@@ -21,6 +21,10 @@ export function createWindowsPreviewServer(options={}) {
     userPngImporter:null,
     quickPracticeSnapshot:options.quickPracticeSnapshot ?? createWindowsQuickPracticeSnapshot,
     quickPracticePredict:options.quickPracticePredict ?? createWindowsQuickPracticePlan,
+    advancedSynthetic:options.advancedSynthetic ?? {
+      snapshot:createWindowsAdvancedSnapshot,
+      predict:createWindowsQuickPracticePlan,
+    },
   });
 }
 

@@ -5,8 +5,9 @@ import {promisify} from 'node:util';
 import {mkdtemp,mkdir,copyFile,readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
+import {createContext,runInContext} from 'node:vm';
 import {createGameServer} from '../../game_runtime/server.mjs';
-import {createUserPngImporter} from '../../game_runtime/user-png-import.mjs';
+import {createUserPngImporter,validateUserPngPayload} from '../../game_runtime/user-png-import.mjs';
 import {createActiveCharacterStore} from '../../game_runtime/active-character.mjs';
 const run=promisify(execFile);
 let pngFixture;
@@ -146,4 +147,128 @@ test('prepared PNG/WebP part library and body/face/hair/outfit input slots are e
   assert.match(script,/canvases\.body\.getContext\('2d'\)\.drawImage\(canvases\.outfit/);
   assert.match(script,/canvases\[role\]\.getContext\('2d'\)\.drawImage\(canvases\.hair/);
   assert.match(zip,/body\|ready\|happy\|cautious\|outfit\|hair/);
+});
+
+const sourcePart=(role,width,height,options={})=>Object.freeze({
+  name:role+'.png',type:'image/png',size:1,width,height,alpha:0,...options,
+});
+
+async function pngDropRuntime() {
+  const script=await readFile(new URL('../../game_runtime/png-drop-registration.mjs',import.meta.url),'utf8');
+  const elements=new Map(),canvases=[],posts=[];
+  function canvas() {
+    const draws=[];
+    let source;
+    const ctx={
+      drawImage(image,...args){source??=image;draws.push(args);},
+      clearRect(){},getImageData(){return {data:[0,0,0,source.alpha]};},
+    };
+    return {draws,getContext:()=>ctx,toBlob:callback=>callback(new Blob([source.name],{type:'image/png'}))};
+  }
+  const context=createContext({
+    document:{
+      getElementById(id){
+        if(!elements.has(id)) elements.set(id,{
+          ...canvas(),dataset:{},value:'',
+          addEventListener(event,handler){this[event]=handler;},
+        });
+        return elements.get(id);
+      },
+      createElement(){const created=canvas();canvases.push(created);return created;},
+    },
+    createImageBitmap:async file=>({...file,close(){}}),
+    AbortController,setTimeout,clearTimeout,btoa,
+    fetch:async (url,options)=>{
+      assert.equal(url,'/api/character-demos/import');
+      if(options.method!=='POST')return {ok:true,json:async()=>({available:true})};
+      const payload=JSON.parse(options.body);
+      posts.push(validateUserPngPayload(payload));
+      return {ok:true,json:async()=>({generated_id:'cp_'+'a'.repeat(32),engine:'user-png',name:payload.name})};
+    },
+  });
+  const run=source=>runInContext(source,context);
+  run(script.replace('export function mountPngDropRegistration','function mountPngDropRegistration'));
+  return {context,run,elements,canvases,posts};
+}
+
+test('BUG-011 body and ready alone preview and post four aligned atlases at the original image dimensions',async()=>{
+  for(const [width,height,cellWidth,kind] of [[476,1016,476,/静止画を6コマ化/],[2160,768,360,/横6コマ/]]){
+    const {run,elements,canvases,posts}=await pngDropRuntime();
+    run('mountPngDropRegistration({onRegistered:async()=>{}})');
+    const chooser=elements.get('pngDropFileInput');
+    chooser.files=['body','ready'].map(role=>sourcePart(role,width,height));
+    elements.get('pngCharacterName').value='Arge';
+    chooser.change();
+    await new Promise(resolve=>setImmediate(resolve));
+    const summary=elements.get('pngFileSummary').textContent;
+    assert.match(summary,kind);
+    assert.match(summary,/2種類.*happy・cautiousには通常の顔（ready）/);
+    const register=elements.get('pngRegisterButton');
+    assert.equal(register.disabled,false);
+    await register.click();
+    const [{parts}]=posts;
+    assert.deepEqual(Object.keys(parts),['body','ready','happy','cautious']);
+    assert.equal(parts.happy,parts.ready);
+    assert.equal(parts.cautious,parts.ready);
+    assert.notEqual(parts.body,parts.ready);
+    assert.throws(()=>validateUserPngPayload({name:'Arge',parts:{body:parts.body,ready:parts.ready}}),{status:400});
+
+    const [body,ready]=canvases;
+    assert.deepEqual([body.width,body.height],[1152,208]);
+    assert.deepEqual(ready.draws.slice(1),body.draws);
+    assert.equal(body.draws.length,6);
+    const scaledWidth=cellWidth*(208/height);
+    for(let frame=0;frame<6;frame++){
+      const x=width===cellWidth?0:frame*cellWidth;
+      assert.deepEqual(body.draws[frame],[x,0,cellWidth,height,frame*192+(192-scaledWidth)/2,0,scaledWidth,208]);
+    }
+  }
+});
+
+test('BUG-011 existing layouts, supplied expressions and aligned single-frame overlays are retained',async()=>{
+  const {context,run,canvases}=await pngDropRuntime();
+  for(const [width,height,kind,lastSource] of [
+    [768,128,'strip',[640,0,128,128]],
+    [1536,1024,'grid',[1024,512,512,512]],
+    [1024,1024,'single',[0,0,1024,1024]],
+  ]){
+    context.files=['body','ready','happy','cautious'].map(role=>sourcePart(role,width,height));
+    const result=await run('prepare(files)');
+    assert.equal(result.kind,kind);
+    assert.equal(result.fallback.length,0);
+    for(const role of ['body','ready','happy','cautious'])assert.equal(await result.atlases[role].text(),role+'.png');
+    assert.deepEqual(canvases.at(-4).draws[5].slice(0,4),lastSource);
+  }
+  context.files=[...['body','ready','happy'].map(role=>sourcePart(role,2160,768)),
+    sourcePart('hair',360,768),sourcePart('outfit',360,768)];
+  const mixed=await run('prepare(files)');
+  assert.deepEqual([...mixed.fallback],['cautious']);
+  assert.equal(mixed.atlases.cautious,mixed.atlases.ready);
+  const [body,ready,happy,outfit,hair]=canvases.slice(-5);
+  assert.deepEqual(ready.draws.slice(1,7),happy.draws.slice(1,7));
+  assert.deepEqual(body.draws.slice(0,6).map(draw=>draw.slice(4)),hair.draws.slice(1).map(draw=>draw.slice(4)));
+  assert.deepEqual(hair.draws,outfit.draws);
+  for(const layer of [body,ready,happy]) assert.deepEqual(layer.draws.at(-1),[0,0]);
+});
+
+test('BUG-011 requires both sources and validates every supplied expression before fallback',async()=>{
+  const {context,run}=await pngDropRuntime();
+  const body=sourcePart('body',476,1016),ready=sourcePart('ready',476,1016);
+  for(const files of [[body],[ready]]){
+    context.files=files;
+    await assert.rejects(run('prepare(files)'),/body.*ready.*必要/);
+  }
+  for(const [invalid,message] of [
+    [sourcePart('happy',477,1016),/同じコマ配置/],
+    [sourcePart('cautious',476,1016,{alpha:255}),/cautious.*透明背景/],
+    [sourcePart('happy',476,1016,{type:'image/jpeg'}),/happy.*PNGまたはWebP/],
+    [sourcePart('cautious',476,1016,{size:5*1024*1024+1}),/cautious.*5MB/],
+  ]){
+    context.files=[body,ready,invalid];
+    await assert.rejects(run('prepare(files)'),message);
+  }
+  for(const [width,height] of [[2161,768],[2160,1025],[6150,768]]){
+    context.files=['body','ready'].map(role=>sourcePart(role,width,height));
+    await assert.rejects(run('prepare(files)'),/横6コマ、3列×2行、または静止画/);
+  }
 });

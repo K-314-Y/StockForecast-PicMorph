@@ -1,4 +1,4 @@
-/** Windows preview simplified demo fixture and synthetic predictor for /api/quick-practice only.
+/** Windows preview fixtures and simplified synthetic predictor.
  * Not Linux Python engine parity, not a real market forecast, and no disk or network I/O.
  */
 import {createHash} from 'node:crypto';
@@ -41,6 +41,17 @@ export async function createWindowsQuickPracticeSnapshot() {
     lineup_revision: 1,
     growth_revision: 0,
   };
+}
+
+export async function createWindowsAdvancedSnapshot(store) {
+  const snapshot = await createWindowsQuickPracticeSnapshot();
+  const growth = await store.public();
+  // Match game.py PRESETS and engine.py EYES, without consulting saved lineups.
+  snapshot.lineup.slots = [
+    {slot: 'owl', model: {...cloneModel(DEFAULT_MODEL), fast_window: 5, slow_window: 12, risk_fraction: 0.5}},
+    {slot: 'turtle', model: {...cloneModel(DEFAULT_MODEL), fast_window: 8, slow_window: 20, risk_fraction: 0.25}},
+  ];
+  return {...snapshot, growth, growth_revision: growth.revision};
 }
 
 function validateModel(data) {

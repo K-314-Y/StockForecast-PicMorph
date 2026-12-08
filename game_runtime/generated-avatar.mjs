@@ -27,24 +27,58 @@ function checkedRecord(record) {
   return record;
 }
 
+async function loadPart(id,part,signal) {
+  const response=await fetch(`${CATALOG}/${id}/${part}.png`,{...sameOrigin,signal});
+  if(!response.ok) throw Error('Appearance part unavailable');
+  const blob=await response.blob();
+  signal.throwIfAborted();
+  if(blob.type!=='image/png' || !blob.size || blob.size>512*1024) throw Error('Invalid image');
+  const bitmap=await createImageBitmap(blob);
+  try {
+    signal.throwIfAborted();
+    if(bitmap.width!==ATLAS_WIDTH || bitmap.height!==HEIGHT) throw Error('Invalid atlas dimensions');
+    return {blob,bitmap};
+  } catch(error) {
+    bitmap.close();
+    throw error;
+  }
+}
+
 async function loadParts(id,signal) {
   if(!validId(id)) throw Error('Invalid registered character ID');
   const parts=new Map();
   // Sequential requests stay within the local gallery's validation limit.
   for(const part of PARTS) {
-    const response=await fetch(`${CATALOG}/${id}/${part}.png`,{...sameOrigin,signal});
-    if(!response.ok) throw Error('Appearance part unavailable');
-    const blob=await response.blob();
-    signal.throwIfAborted();
-    if(blob.type!=='image/png' || !blob.size || blob.size>512*1024) throw Error('Invalid image');
-    const bitmap=await createImageBitmap(blob);
-    try {
-      signal.throwIfAborted();
-      if(bitmap.width!==1152 || bitmap.height!==208) throw Error('Invalid atlas dimensions');
-    } finally {bitmap.close();}
+    const {blob,bitmap}=await loadPart(id,part,signal);
+    bitmap.close();
     parts.set(part,blob);
   }
   return parts;
+}
+
+export async function readActiveAvatar(signal) {
+  return checkedRecord(await json(STATE,signal));
+}
+
+export function sameActiveAvatar(a,b) {
+  return a?.revision===b.revision && a.active_demo_id===b.active_demo_id && a.available===b.available;
+}
+
+export async function loadActiveAvatarPortrait(signal, activeRecord) {
+  const record=activeRecord ?? await readActiveAvatar(signal);
+  // The active-character endpoint confirms membership in the validated catalog.
+  if(!record.available || record.active_demo_id===null)return null;
+  const canvas=document.createElement('canvas');
+  canvas.width=WIDTH;
+  canvas.height=HEIGHT;
+  const ctx=canvas.getContext('2d');
+  if(!ctx)return null;
+  for(const part of ['body','ready']) {
+    const {bitmap}=await loadPart(record.active_demo_id,part,signal);
+    try {ctx.drawImage(bitmap,0,0,WIDTH,HEIGHT,0,0,WIDTH,HEIGHT);}
+    finally {bitmap.close();}
+  }
+  return canvas;
 }
 
 function checkedEquipment(record,id) {
@@ -223,6 +257,9 @@ export function mountGeneratedAvatar() {
   let epoch=0;
   let registrationSupported=false;
   let registrationBusy=false;
+  let selectionEdited=false;
+  let focusCheck=false;
+  let focusQueued=false;
 
   function controls() {
     const locked=!record || registrationBusy || work?.phase==='refresh' || work?.phase==='save';
@@ -274,6 +311,7 @@ export function mountGeneratedAvatar() {
     if(request.epoch!==epoch) return;
     stopWork();
     controls();
+    if(focusQueued)void refreshOnFocus();
   }
 
   function replaceSources(parts) {
@@ -338,7 +376,7 @@ export function mountGeneratedAvatar() {
     if(parts)void showEquipment(id,parts);
   }
 
-  function setCatalog(entries) {
+  function setCatalog(entries, selection) {
     const next=new Map();
     for(const item of Array.isArray(entries) ? entries.slice(0,32) : []) {
       if(validId(item?.generated_id) && ['original-template','user-png'].includes(item.engine) &&
@@ -349,18 +387,30 @@ export function mountGeneratedAvatar() {
     catalog=next;
     select.replaceChildren(...(next.size ? [...next].map(([id,name])=>new Option(name,id)) :
       [new Option('利用できる登録キャラがありません','')]));
-    if(catalog.has(record.active_demo_id)) select.value=record.active_demo_id;
+    if(catalog.has(selection)) select.value=selection;
+    else {
+      selectionEdited=false;
+      if(catalog.has(record.active_demo_id)) select.value=record.active_demo_id;
+    }
   }
 
-  async function refresh(message='') {
+  async function refresh({message='', activeRecord, preserveSelection=false}={}) {
+    const selection=preserveSelection && selectionEdited ? select.value : null;
     const request=begin('refresh');
     const {signal}=request.controller;
     try {
-      const [saved,entries]=await Promise.all([json(STATE,signal),json(CATALOG,signal).catch(()=>[])]);
+      const refreshCatalog=!activeRecord || activeRecord.active_demo_id!==null &&
+        !catalog.has(activeRecord.active_demo_id);
+      const [saved,entries]=await Promise.all([
+        activeRecord ?? readActiveAvatar(signal),
+        refreshCatalog ? json(CATALOG,signal).catch(()=>null) : null,
+      ]);
       signal.throwIfAborted();
       if(request.epoch!==epoch) return;
-      record=checkedRecord(saved);
-      setCatalog(entries);
+      if(!sameActiveAvatar(record,saved)) display(null);
+      record=saved;
+      if(entries) setCatalog(entries,selection);
+      else if(!selectionEdited && catalog.has(record.active_demo_id)) select.value=record.active_demo_id;
       warning('');
       if(record.active_demo_id===null) display(null);
       else {
@@ -380,12 +430,35 @@ export function mountGeneratedAvatar() {
     } finally {finish(request);}
   }
 
+  async function refreshOnFocus() {
+    focusQueued=true;
+    if(work || registrationBusy || focusCheck) return;
+    focusQueued=false;
+    focusCheck=true;
+    const started=epoch;
+    try {
+      const saved=await readActiveAvatar(AbortSignal.timeout(8000));
+      if(started!==epoch) {
+        focusQueued=true;
+        return;
+      }
+      if(!sameActiveAvatar(record,saved) || saved.available && sprite.hidden)
+        await refresh({activeRecord:saved,preserveSelection:true});
+    } catch {
+      if(started===epoch) warning('現在の外見設定を確認できません。');
+    } finally {
+      focusCheck=false;
+      if(focusQueued)void refreshOnFocus();
+    }
+  }
+
   async function save(id) {
     if(!record || (work && work.phase!=='decode') || (id!==null && !catalog.has(id))) return;
     if(id===null && record.active_demo_id===null) {
       stopWork();
       controls();
       status('読み込みを中止しました。');
+      if(focusQueued)void refreshOnFocus();
       return;
     }
     const request=begin(id===null ? 'save' : 'decode');
@@ -401,15 +474,16 @@ export function mountGeneratedAvatar() {
       signal.throwIfAborted();
       if(request.epoch!==epoch) return;
       record=checkedRecord(saved);
+      if(id!==null) selectionEdited=false;
       display(id,parts);
       warning('');
       status(id===null ? '自分の外見を表示しています。' : 'ゲームで使う外見をこのPCに保存しました。');
     } catch(error) {
       if(request.epoch!==epoch) return;
       if(error.status===409 || request.phase==='save' && signal.aborted) {
-        await refresh(error.status===409 ?
+        await refresh({preserveSelection:true,message:error.status===409 ?
           '別の画面で外見が更新されました。現在の設定を確認し、必要ならもう一度選んでください。' :
-          '保存の結果を再取得しました。現在の外見を確認してください。');
+          '保存の結果を再取得しました。現在の外見を確認してください。'});
       } else {
         status('登録キャラの外見を切り替えられませんでした。現在の外見を表示しています。');
       }
@@ -444,6 +518,7 @@ export function mountGeneratedAvatar() {
       await refresh();
       if(!catalog.has(created.generated_id)) throw Error('Registration not available');
       select.value=created.generated_id;
+      selectionEdited=true;
       registrationResult.textContent='「'+created.name+'」を登録しました。次は下の「このキャラに切り替える」を押すとゲームに表示されます。';
       status('新しいキャラを登録しました。ゲームの表示はまだ変更していません。');
     } catch(error) {
@@ -456,6 +531,7 @@ export function mountGeneratedAvatar() {
       registrationBusy=false;
       registrationButton.textContent='キャラを生成して登録';
       controls();
+      if(focusQueued)void refreshOnFocus();
     }
   }
 
@@ -475,6 +551,7 @@ export function mountGeneratedAvatar() {
       await refresh();
       if(catalog.has(created.generated_id)) {
         select.value=created.generated_id;
+        selectionEdited=true;
         controls();
         status('PNGキャラを登録しました。ゲームで使うには「このキャラに切り替える」を押してください。');
       }
@@ -482,9 +559,11 @@ export function mountGeneratedAvatar() {
   });
 
   select.addEventListener('change',()=>{
+    selectionEdited=true;
     if(work?.phase==='decode') {
       stopWork();
       status('選び直したキャラを使うにはボタンを押してください。');
+      if(focusQueued)void refreshOnFocus();
     }
     controls();
   });
@@ -494,10 +573,15 @@ export function mountGeneratedAvatar() {
     const paused=sprite.toggleAttribute('data-paused');
     pause.setAttribute('aria-pressed',String(paused));
   });
-  window.addEventListener('pagehide',()=>{
+  window.addEventListener('pagehide',event=>{
+    if(event.persisted)return;
     stopWork();
     display(null);
   });
-  window.addEventListener('pageshow',event=>{if(event.persisted) void refresh();});
+  window.addEventListener('focus',()=>void refreshOnFocus());
+  window.addEventListener('pageshow',()=>void refreshOnFocus());
+  document.addEventListener('visibilitychange',()=>{
+    if(document.visibilityState==='visible')void refreshOnFocus();
+  });
   void refresh();
 }

@@ -10,17 +10,20 @@ class Element {
   set innerHTML(value){throw Error('HTML insertion forbidden');}
   setAttribute(key,value){this.attributes[key]=value;}
   addEventListener(key,fn){this.handlers[key]=fn;}
+  dispatchEvent(event){this.handlers[event.type]?.(event);}
   replaceChildren(...nodes){this.children=nodes;}
   append(node){this.children.push(node);}
   async fire(name='click'){await this.handlers[name]?.({preventDefault(){}});}
 }
-async function mount({created=false,beforeLoad,beforeSave}={}) {
+async function mount({created=false,beforeLoad,beforeSave,demo=false,search='',sessionStorage,practiceApi}={}) {
   const nodes=new Map(),calls=[];
   const get=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id);};
   let saved={revision:created?1:0,created,companion:{...defaults}};
   const fetch=async(path,options)=>{
     const body=options?.body ? JSON.parse(options.body) : undefined;
     calls.push({path,body});
+    const practiceResponse=await practiceApi?.(path,body);
+    if(practiceResponse)return practiceResponse;
     let value;
     if(path==='/api/companion') {
       if(body) {
@@ -32,6 +35,7 @@ async function mount({created=false,beforeLoad,beforeSave}={}) {
       value=JSON.parse(JSON.stringify(saved));
     } else if(path==='/api/growth') value={revision:0,slots:[{slot:'mine',level:1,xp:0,achievements:[]}]};
     else if(path==='/api/practice') value={mode:'PRACTICE_SYNTHETIC_ONLY',companion_name:saved.companion.name,
+      ...(demo?{forecast_engine:'windows-js-demo'}:{}),
       companion_created:saved.created,companion_revision:saved.revision,approach:saved.companion.approach,
       risk_percent:saved.companion.risk_percent,final_coins:10000,profit_coins:0,max_drawdown_pct:0,
       decisions:Array.from({length:12},(_,i)=>({price:100+i,signals:{mine:'CASH'}})),equity_path:Array(13).fill(10000)};
@@ -41,12 +45,51 @@ async function mount({created=false,beforeLoad,beforeSave}={}) {
     return {ok:true,json:async()=>value};
   };
   get('adventureMode').value='solo';
-  runInNewContext(script,{document:{getElementById:get,createElement:()=>new Element()},fetch});
+  const document={getElementById:get,createElement:()=>new Element()};
+  if(demo){
+    document.body={dataset:{advancedSynthetic:'demo'}};
+    get('brainSelect').options=[new Element()];
+  }
+  runInNewContext(script,{document,fetch,Event,...(demo || sessionStorage ? {window:{location:{search},sessionStorage},URLSearchParams} : {})});
   await new Promise(r=>setImmediate(r));
   return {get,calls,fire:(id,event)=>get(id).fire(event),
+    resetSaved:()=>{saved={revision:0,created:false,companion:{...defaults}};},
     updateSaved:edits=>{saved={revision:saved.revision+1,created:true,companion:{...saved.companion,...edits}};}};
 }
 const companionWrites=calls=>calls.filter(call=>call.path==='/api/companion'&&call.body).map(call=>call.body);
+
+test('quick self label follows the saved companion through edits, save, reload, failure and reset',async()=>{
+  let readError=false;
+  const {get,fire,updateSaved,resetSaved}=await mount({beforeLoad:()=>{
+    if(readError)throw Error('read failed');
+  }});
+  const option=get('quickSelfModel');
+  const labels=[];
+  option.addEventListener('savedcompanionchange',()=>labels.push(option.textContent));
+  assert.equal(option.textContent,'自分のAI（標準AI）');
+  get('creatorName').value='QA Companion';
+  await fire('creatorName','input');
+  assert.equal(option.textContent,'自分のAI（標準AI）');
+  await fire('appearanceBasicsForm','submit');
+  get('creatorApproach').value='reversion';
+  get('creatorRisk').value='60';
+  await fire('companionForm','submit');
+  assert.equal(option.textContent,'自分のAI（相棒：QA Companion）');
+  updateSaved({name:'再取得した相棒'});
+  await fire('reloadCompanion');
+  readError=true;
+  await fire('reloadAppearanceBasics');
+  resetSaved();
+  readError=false;
+  await fire('reloadCompanion');
+  assert.deepEqual(labels,['自分のAI（相棒：QA Companion）','自分のAI（相棒：再取得した相棒）',
+    '自分のAI（相棒の保存状況を確認できません）','自分のAI（標準AI）']);
+
+  const unavailable=await mount({beforeLoad:()=>{throw Error('initial read failed');}});
+  assert.match(unavailable.get('quickSelfModel').textContent,/保存状況を確認できません/);
+  const saved=await mount({created:true});
+  assert.equal(saved.get('quickSelfModel').textContent,'自分のAI（相棒：私の相棒）');
+});
 
 test('initial companion restores form and permits default play without silently saving',async()=>{
   const {get,calls,fire}=await mount();
@@ -58,6 +101,25 @@ test('initial companion restores form and permits default play without silently 
   await fire('play');
   assert.match(get('resultCompanion').textContent,/未作成の標準モデル/);
   assert.equal(calls.filter(c=>c.path==='/api/companion'&&c.body).length,0);
+});
+
+test('Windows practice shows demo labels and blocks a trained handoff until it is cleared',async()=>{
+  const search='?trained_version_id=tv_'+'1'.repeat(32);
+  const {get,calls,fire}=await mount({demo:true,search});
+  assert.equal(get('advancedEntry').open,true);
+  assert.equal(get('loadBrains').disabled,true);
+  assert.equal(get('brainSelect').disabled,true);
+  assert.equal(get('play').disabled,true);
+  assert.match(get('brainNotice').textContent,/学習版を使用できません/);
+  await fire('play');
+  await fire('loadBrains');
+  assert.equal(calls.some(call=>call.path==='/api/practice'||call.path==='/api/trained/versions'),false);
+  await fire('resetBrain');
+  assert.equal(get('play').disabled,false);
+  assert.match(get('play').textContent,/Windowsデモ/);
+  await fire('play');
+  assert.match(get('resultTitle').textContent,/Windowsデモ.*12日間/);
+  assert.match(get('brainResult').textContent,/デモ標準設定/);
 });
 test('each submit merges the latest saved fields and keeps the other form draft visible',async()=>{
   const {get,calls,fire}=await mount();
@@ -193,4 +255,98 @@ test('creator screen has responsive CSS, labelled fields, text-only input render
   assert.match(html,/var\(--hair\)/);assert.match(html,/var\(--clothing\)/);
   assert.match(html,/株価予測の判断ルール/);assert.match(html,/V6の学習済みOfficialは書き換えません/);
   assert.match(html,/保存した設定だけ/);assert.doesNotMatch(script,/innerHTML|localStorage/);
+});
+
+test('advanced practice restores the ticket and result, then clears the tab after claim or discard',async()=>{
+  const data=new Map();
+  const sessionStorage={getItem:key=>data.get(key)??null,
+    setItem:(key,value)=>data.set(key,value),removeItem:key=>data.delete(key)};
+  const token='a'.repeat(48);
+  const snapshot={mode:'PRACTICE_SYNTHETIC_ONLY',final_coins:10100,profit_coins:100,max_drawdown_pct:0,
+    decisions:Array.from({length:12},()=>({price:100,signals:{mine:'LONG'}})),equity_path:Array(13).fill(10100)};
+  let predictions=0, xp=0, state='missing';
+  const output=(value,status=200)=>({ok:status===200,status,json:async()=>value});
+  const practiceApi=(path,body)=>{
+    if(path==='/api/practice'){
+      predictions++;
+      state='pending';
+      return output({...snapshot,training_ticket:token});
+    }
+    if(path==='/api/growth')return output({revision:Number(xp>0),slots:[{slot:'mine',level:1,xp,achievements:[]}]});
+    if(!path.startsWith('/api/training/'))return;
+    assert.equal(body.ticket,token);
+    if(path.endsWith('/status'))return output({state,...(state==='pending'?{result:snapshot}:{})});
+    if(path.endsWith('/discard')){
+      state='discarded';
+      return output({state});
+    }
+    assert.equal(state,'pending');
+    assert.equal(body.expected_growth_revision,0);
+    state='used';
+    xp=30;
+    return output({earned_xp:{mine:30}});
+  };
+  const reload=()=>mount({practiceApi,sessionStorage});
+  let page=await reload();
+  await page.fire('play');
+  assert.deepEqual([...data.values()],[token]);
+  assert.equal(xp,0);
+  page=await reload();
+  assert.equal(page.get('advancedEntry').open,true);
+  assert.equal(page.get('result').hidden,false);
+  assert.match(page.get('final').textContent,/10,100/);
+  assert.equal(page.get('play').disabled,true);
+  assert.equal(page.get('claim').disabled,false);
+  assert.equal(predictions,1);
+  await page.fire('claim');
+  assert.equal(xp,30);
+  assert.equal(data.size,0);
+  await page.fire('claim');
+  assert.equal(page.calls.filter(({path})=>path.endsWith('/complete')).length,1);
+
+  await page.fire('play');
+  await page.fire('discard');
+  assert.equal(page.get('cancelDiscard').hidden,false);
+  await page.fire('cancelDiscard');
+  assert.equal(page.get('cancelDiscard').hidden,true);
+  await page.fire('discard');
+  assert.equal(state,'pending');
+  page.get('advancedEntry').open=false;
+  await page.fire('advancedEntry','toggle');
+  await page.fire('discard');
+  assert.equal(state,'pending');
+  await page.fire('refreshGrowth');
+  assert.equal(page.get('cancelDiscard').hidden,true);
+  await page.fire('discard');
+  await page.fire('discard');
+  assert.equal(state,'discarded');
+  assert.equal(data.size,0);
+  page=await reload();
+  assert.equal(page.get('play').disabled,false);
+  assert.equal(page.get('claim').disabled,true);
+  assert.equal(predictions,2);
+
+  for(const outcome of ['expired','missing','used','discarded']){
+    await page.fire('play');
+    state=outcome;
+    page=await reload();
+    assert.equal(data.size,0);
+    assert.equal(page.get('play').disabled,false);
+    assert.equal(page.get('claim').disabled,true);
+    assert.match(page.get('status').textContent,/受取券/);
+  }
+});
+
+test('advanced practice reports unavailable tab storage while allowing an in-page claim',async()=>{
+  const snapshot={mode:'PRACTICE_SYNTHETIC_ONLY',final_coins:10000,profit_coins:0,max_drawdown_pct:0,
+    decisions:Array.from({length:12},()=>({price:100,signals:{mine:'CASH'}})),equity_path:Array(13).fill(10000),
+    training_ticket:'b'.repeat(48)};
+  const blocked=()=>{throw Error('Storage disabled');};
+  const {get,fire}=await mount({sessionStorage:{getItem:blocked,setItem:blocked,removeItem:blocked},
+    practiceApi:path=>path==='/api/practice'?{ok:true,json:async()=>snapshot}:undefined});
+  assert.match(get('practiceStorage').textContent,/読み込めません/);
+  await fire('play');
+  assert.match(get('practiceStorage').textContent,/保存できません/);
+  assert.equal(get('claim').disabled,false);
+  assert.equal(get('play').disabled,true);
 });

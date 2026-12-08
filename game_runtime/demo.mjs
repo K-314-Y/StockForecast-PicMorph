@@ -1,10 +1,20 @@
 const $ = id => document.getElementById(id);
+const advancedDemo = document.body?.dataset?.advancedSynthetic === 'demo';
 const fmt = n => Number(n).toLocaleString('ja-JP', {maximumFractionDigits: 2});
 let growthRevision = null;
 let currentGrowth = null;
 let ticket = null;
 let busy = false;
 let skipArmed = false;
+const pendingKey = 'creature.advanced-practice.pending.v1';
+const validTicket = value => typeof value === 'string' && /^[a-f0-9]{48}$/.test(value);
+const pendingReward = '未受取のXPがあります。次の練習の前に受け取るか辞退してください。';
+const ticketMessages = {
+  expired: '受取券の有効期間（10分）が過ぎました。',
+  missing: '受取券が見つかりません。サーバーの再起動などで失効した可能性があります。',
+  used: 'この受取券はすでに使用されています。',
+  discarded: '受取券を破棄しました。練習はもう一度できます。',
+};
 let result = null;
 let dayIndex = 0;
 let savedCompanion = null;
@@ -71,11 +81,13 @@ function refreshButtons() {
   $('claim').disabled = busy || ticket === null || growthRevision === null;
   $('discard').hidden = ticket === null;
   $('discard').disabled = busy;
+  $('cancelDiscard').hidden = !skipArmed;
+  $('cancelDiscard').disabled = busy;
   $('refreshGrowth').disabled = busy;
   $('loadSkins').disabled = busy;
   $('skinSelect').disabled = busy;
-  $('loadBrains').disabled = busy || companionSaving || ticket !== null;
-  $('brainSelect').disabled = busy || companionSaving || ticket !== null;
+  $('loadBrains').disabled = advancedDemo || busy || companionSaving || ticket !== null;
+  $('brainSelect').disabled = advancedDemo || busy || companionSaving || ticket !== null;
   $('next').disabled = busy || !result || dayIndex >= result.decisions.length - 1;
 }
 
@@ -150,8 +162,10 @@ function showResult(value) {
     '%・フクロウ（owl）' + owl + '%・カメ（turtle）' + turtle + '%' :
     '配分を確認できません。API応答に有効なキャラ別配分がありません。';
   const trained = value.brain?.kind === 'trained_practice_only';
-  $('resultTitle').textContent = resultName() + 'の12日間の練習結果';
-  $('resultCompanion').textContent = trained ?
+  const demo = value.forecast_engine === 'windows-js-demo';
+  $('resultTitle').textContent = (demo ? 'Windowsデモ · ' : '') + resultName() + 'の12日間の練習結果';
+  $('resultCompanion').textContent = demo ?
+    '固定の架空相場をJavaScriptの簡易ルールで試算しました。' : trained ?
     '保存した学習済み練習版を予測に使用しました。相棒フォームの判断ルールは適用していません。架空40点で学習・実相場精度は未検証です。' :
     value.companion_created ?
     resultName() + ' / 保存revision ' + value.companion_revision + ' / ' +
@@ -159,7 +173,9 @@ function showResult(value) {
     '未作成の標準モデルで練習しました。相棒を保存すると独自設定が反映されます。';
   $('modelJudgmentHeading').textContent = trained ?
     '日ごとに保存した練習版の判断を見よう' : '日ごとに相棒の判断を見よう';
-  $('brainResult').textContent = trained ?
+  $('brainResult').textContent = demo ?
+    'デモに使用した判断ルール：' +
+    (value.companion_created ? resultName() + '（保存した相棒）' : 'デモ標準設定') : trained ?
     '実行に使ったモデル：学習済み練習版 ' + value.brain.version_id +
     '（固定架空40点で学習・実相場精度未検証）' :
     value.companion_created ? '実行に使ったモデル：保存した相棒 ' + resultName() :
@@ -183,13 +199,56 @@ function showResult(value) {
     container.append(button);
   }
   $('result').hidden = false;
-  $('play').textContent = '↻ もう一度練習する';
+  $('play').textContent = demo ? '↻ もう一度デモ練習する' : '↻ もう一度練習する';
   chooseDay(0);
+}
+
+function savePending(value) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (value === null) window.sessionStorage.removeItem(pendingKey);
+    else window.sessionStorage.setItem(pendingKey, value);
+    $('practiceStorage').textContent = '';
+  } catch {
+    $('practiceStorage').textContent = value === null ?
+      'タブの保存情報を消去できませんでした。使用済みの受取券は復元されません。' :
+      'このタブに受取券を保存できません。再読み込みの前にXPを受け取るか辞退してください。';
+  }
+}
+
+function forgetPending() {
+  ticket = null;
+  savePending(null);
+}
+
+function cancelDiscard() {
+  if (!skipArmed) return;
+  skipArmed = false;
+  $('discard').textContent = '報酬を辞退して再挑戦';
+  $('cancelDiscard').hidden = true;
+  $('reward').textContent = pendingReward;
+}
+
+async function checkPending(restore = false) {
+  const value = await call('/api/training/status', {ticket});
+  if (value.state === 'pending' && Array.isArray(value.result?.decisions) &&
+      value.result.decisions.length === 12) {
+    if (restore) {
+      showResult(value.result);
+      $('status').textContent = '未受取の練習結果を復元しました。';
+      $('reward').textContent = pendingReward;
+    }
+    return true;
+  }
+  if (!Object.hasOwn(ticketMessages, value.state)) throw Error('受取券の確認結果が不正です');
+  forgetPending();
+  (result ? $('reward') : $('status')).textContent = ticketMessages[value.state];
+  return false;
 }
 
 async function play() {
   if (busy || companionSaving || ticket !== null || handoffPending || handoffInvalid) return;
-  busy = true; skipArmed = false;
+  busy = true;
   $('reward').textContent = '';
   $('growthCelebration').textContent = '';
   $('scene').dataset.growing = 'false';
@@ -197,7 +256,9 @@ async function play() {
   result = null;
   refreshButtons();
   scene('thinking', '未来は見ないで、今日の判断を考えているよ…');
-  $('status').textContent = 'Pythonで予測判断を作成し、Node.jsで架空コインを計算しています…';
+  $('status').textContent = advancedDemo ?
+    'Windowsデモの簡易ルールで架空コインを計算しています…' :
+    'Pythonで予測判断を作成し、Node.jsで架空コインを計算しています…';
   try {
     const mode = $('adventureMode').value;
     if (mode !== 'solo' && mode !== 'team') throw Error('冒険の作戦を選び直してください');
@@ -214,9 +275,11 @@ async function play() {
       throw Error('選択した練習版の実行確認ができません');
     }
     showResult(value);
-    ticket = typeof value.training_ticket === 'string' ? value.training_ticket : null;
-    $('status').textContent = '練習完了！ 12日間を振り返り、XPを受け取って冒険を記録しよう。';
-    if (ticket) $('reward').textContent = '受取前のXPがあります。次の練習の前に受け取ってください。';
+    ticket = validTicket(value.training_ticket) ? value.training_ticket : null;
+    if (ticket) savePending(ticket);
+    $('status').textContent = (advancedDemo ? 'デモ練習完了！' : '練習完了！') +
+      ' 12日間を振り返り、XPを受け取って冒険を記録しよう。';
+    if (ticket) $('reward').textContent = pendingReward;
     else $('reward').textContent = '受取可能なXPはありません。';
     try { await loadGrowth(); }
     catch (error) {
@@ -238,11 +301,11 @@ async function play() {
 
 async function claim() {
   if (busy || ticket === null || growthRevision === null) return;
-  busy = true; skipArmed = false; refreshButtons();
+  cancelDiscard();
+  busy = true; refreshButtons();
   const before = currentGrowth;
   $('growthCelebration').textContent = '';
   $('scene').dataset.growing = 'false';
-  $('discard').textContent = '報酬を辞退して再挑戦';
   $('reward').textContent = 'XPを受け取っています…';
   const requestedTicket = ticket;
   try {
@@ -252,7 +315,7 @@ async function claim() {
     const earned = Object.entries(response.earned_xp || {}).map(
       ([name, amount]) => name + ': +' + amount + ' XP'
     ).join(' / ');
-    ticket = null;
+    forgetPending();
     $('reward').textContent = earned ?
       earned + '。同じ実績からのXPは一度だけです。' : 'この実績のXPはすでに受け取り済みです。';
     try { await loadGrowth(); }
@@ -270,6 +333,7 @@ async function claim() {
   } catch (error) {
     $('reward').textContent = '受取結果を確定できません: ' + error.message +
       '。育成を再確認してから再試行してください。';
+    if (error.status === 409) await checkPending().catch(() => {});
     try { await loadGrowth(); }
     catch (refreshError) {
       growthRevision = null;
@@ -281,19 +345,30 @@ async function claim() {
   }
 }
 
-function discard() {
+async function discard() {
   if (busy || ticket === null) return;
   if (!skipArmed) {
     skipArmed = true;
     $('discard').textContent = '本当にXPを辞退する（再度押す）';
-    $('reward').textContent = 'この練習の受取券を破棄します。取り消す場合は「XPを受け取る」を押してください。';
+    $('reward').textContent = 'この練習の受取券を破棄します。';
+    refreshButtons();
     return;
   }
-  ticket = null; skipArmed = false;
-  $('discard').textContent = '報酬を辞退して再挑戦';
-  $('reward').textContent = '受取券を破棄しました。練習はもう一度できます。';
-  scene('ready', 'もう一度、12日間を試してみよう！');
+  cancelDiscard();
+  busy = true;
   refreshButtons();
+  try {
+    const value = await call('/api/training/discard', {ticket});
+    if (!Object.hasOwn(ticketMessages, value.state)) throw Error('辞退の確認結果が不正です');
+    forgetPending();
+    $('reward').textContent = ticketMessages[value.state];
+    if (value.state === 'discarded') scene('ready', 'もう一度、12日間を試してみよう！');
+  } catch (error) {
+    $('reward').textContent = '辞退を確認できません: ' + error.message + '。もう一度確認してください。';
+  } finally {
+    busy = false;
+    refreshButtons();
+  }
 }
 
 // Appearance is purely page-local and never changes the forecast model or XP.
@@ -547,7 +622,9 @@ function chooseSkin() {
     img.hidden = false;
     $('chibi').hidden = true;
     $('skinCaption').textContent = '外見：' + item.textContent.replace(/ · 外見だけ$/, '') + '（DRAFT）';
-    $('skinStatus').textContent = '外見のみ変更済み。予測は保存済み相棒のルール（未作成なら標準モデルmine）です。';
+    $('skinStatus').textContent = advancedDemo ?
+      '外見を変更しました。デモでは保存した相棒の判断ルール、またはデモ標準設定を使います。' :
+      '外見のみ変更済み。予測は保存済み相棒のルール（未作成なら標準モデルmine）です。';
   };
   img.onerror = () => {
     if (epoch !== skinEpoch) return;
@@ -558,6 +635,15 @@ function chooseSkin() {
 }
 async function loadBrains(preferredId = '', expectedDraftId = '') {
   if (busy || companionSaving || ticket !== null) return;
+  if (advancedDemo) {
+    if (preferredId) {
+      handoffInvalid = true;
+      $('resetBrain').hidden = false;
+      $('brainNotice').textContent = 'Windowsデモでは学習版を使用できません。デモで練習するには指定を解除してください。';
+      refreshButtons();
+    }
+    return;
+  }
   const button = $('loadBrains');
   button.disabled = true;
   $('brainNotice').textContent = '保存した練習版を確認しています…';
@@ -612,7 +698,7 @@ function showNextBrain() {
   const selected = select.value;
   if (!selected) {
     if (savedCompanion) showSavedCompanionRules(savedCompanion);
-    else $('brainStatus').textContent = '予測：標準モデル mine（未作成）。';
+    else $('brainStatus').textContent = advancedDemo ? 'デモ標準設定を使用します。' : '予測：標準モデル mine（未作成）。';
   } else {
     $('brainStatus').textContent = '次回の予測：保存した学習済み練習版 ' +
       selected + '。保存した相棒の判断ルールより優先。架空40点での学習のみ、実相場精度は未検証。外見と独立。';
@@ -630,7 +716,9 @@ $('resetBrain').addEventListener('click', () => {
   handoffInvalid = false;
   $('resetBrain').hidden = true;
   $('brainSelect').value = '';
-  $('brainNotice').textContent = '学習版の指定を解除しました。保存した相棒、または標準モデルで練習できます。';
+  $('brainNotice').textContent = advancedDemo ?
+    '学習版の指定を解除しました。Windowsデモで練習できます。' :
+    '学習版の指定を解除しました。保存した相棒、または標準モデルで練習できます。';
   showNextBrain();
   refreshButtons();
 });
@@ -639,23 +727,69 @@ $('skinSelect').addEventListener('change', chooseSkin);
 $('play').addEventListener('click', play);
 $('claim').addEventListener('click', claim);
 $('discard').addEventListener('click', discard);
+$('cancelDiscard').addEventListener('click', cancelDiscard);
+$('advancedEntry').addEventListener('toggle', () => {
+  if (!$('advancedEntry').open) cancelDiscard();
+});
+document.addEventListener?.('click', event => {
+  const action = event.target?.closest?.('a, button, summary');
+  if (action && action !== $('discard') && action !== $('cancelDiscard')) cancelDiscard();
+}, true);
+document.addEventListener?.('change', cancelDiscard, true);
+if (typeof window !== 'undefined') window.addEventListener?.('pagehide', cancelDiscard);
 $('refreshGrowth').addEventListener('click', async () => {
+  cancelDiscard();
   if (busy) return;
-  busy = true; refreshButtons();
-  try {
-    await loadGrowth();
-  } catch (error) {
-    growthRevision = null;
-    $('growthInfo').textContent = '育成を再取得できません: ' + error.message;
-  } finally { busy = false; refreshButtons(); }
+  await refreshPractice();
 });
 $('next').addEventListener('click', () => chooseDay(dayIndex + 1));
-loadGrowth().catch(error => {
-  growthRevision = null;
-  $('growthInfo').textContent = '育成情報を読み込めません: ' + error.message;
+
+async function refreshPractice() {
+  busy = true;
   refreshButtons();
-});
-refreshButtons();
+  try {
+    if (ticket) {
+      try { await checkPending(!result); }
+      catch (error) {
+        (result ? $('reward') : $('status')).textContent =
+          '受取券を確認できません: ' + error.message + '。「冒険記録を再取得」で再試行してください。';
+      }
+    }
+    try { await loadGrowth(); }
+    catch (error) {
+      growthRevision = null;
+      $('growthInfo').textContent = '育成情報を読み込めません: ' + error.message;
+    }
+  } finally {
+    busy = false;
+    refreshButtons();
+  }
+}
+
+function restorePractice() {
+  if (typeof window !== 'undefined') {
+    try {
+      const stored = window.sessionStorage.getItem(pendingKey);
+      if (validTicket(stored)) {
+        ticket = stored;
+        $('advancedEntry').open = true;
+      } else if (stored !== null) {
+        savePending(null);
+        $('status').textContent = 'このタブに保存された受取券の形式が不正です。';
+      }
+    } catch {
+      $('practiceStorage').textContent = 'このタブの受取券を読み込めません。再読み込みによる復元は利用できません。';
+    }
+  }
+  if (ticket) void refreshPractice();
+  else loadGrowth().catch(error => {
+    growthRevision = null;
+    $('growthInfo').textContent = '育成情報を読み込めません: ' + error.message;
+    refreshButtons();
+  });
+  refreshButtons();
+}
+restorePractice();
 
 // The cosmetic parts have their own revision and never touch the model or XP.
 function lookValue() {
@@ -738,6 +872,18 @@ function previewCompanion() {
   $('creatorPreview').textContent = '一時プレビュー：' + (approachLabels[value.approach] || '未選択') +
     'を重視 / 上昇判断時の資金使用率 ' + value.risk_percent + '%。残りは現金で待機。';
 }
+function showQuickCompanion(value) {
+  const option = $('quickSelfModel');
+  if (!option) return;
+  const name = value?.companion?.name;
+  const label = value?.created === false && value.revision === 0 ? '自分のAI（標準AI）' :
+    value?.created === true && Number.isSafeInteger(value.revision) && value.revision > 0 &&
+      typeof name === 'string' && name.trim() ? '自分のAI（相棒：' + name + '）' :
+      '自分のAI（相棒の保存状況を確認できません）';
+  if (option.textContent === label) return;
+  option.textContent = label;
+  option.dispatchEvent?.(new Event('savedcompanionchange'));
+}
 function displayCompanion(value, preserve = '') {
   savedCompanion = value;
   const c = value.companion;
@@ -752,15 +898,18 @@ function displayCompanion(value, preserve = '') {
   }
   previewCompanion();
   showNextBrain();
+  showQuickCompanion(value);
 }
 function showSavedCompanionRules(value) {
   const c = value.companion;
   $('brainStatus').textContent = value.created ?
     '保存済み：' + c.name + ' / ' + approachLabels[c.approach] + 'を重視 / 資金使用率 ' + c.risk_percent +
     '% / revision ' + value.revision + '。次の練習に反映。色とDRAFT画像は外見だけ。' :
-    '未作成：予測は標準モデルmine。判断ルールを保存すると自分のルールで練習します。';
+    '未作成：' + (advancedDemo ? 'デモ標準設定' : '予測は標準モデルmine') +
+    '。判断ルールを保存すると自分のルールで練習します。';
 }
 function companionLoadError(error) {
+  showQuickCompanion();
   const message = '相棒を読み込めません。再取得してください。 ' + error.message;
   $('appearanceBasicsStatus').textContent = message;
   $('companionStatus').textContent = message;
@@ -795,6 +944,7 @@ async function saveCompanionGroup(event, group) {
     displayCompanion(value, appearance ? 'prediction' : 'appearance');
     status.textContent = appearance ? '名前と色を保存しました。' : '判断ルールを保存しました。次の練習に反映されます。';
   } catch (error) {
+    showQuickCompanion();
     status.textContent = error.status === 409 ?
       '保存できません。別の画面で相棒が更新されています。この画面の「再取得」で保存済みの値を確認してから保存してください。もう片方の編集中の値は残します。' :
       '保存できません。 ' + error.message;
@@ -819,6 +969,7 @@ async function reloadCompanionGroup(group) {
       '保存済みの名前と色を再取得しました。予測ルールの下書きはそのままです。' :
       '保存済みの予測ルールを再取得しました。名前と色の下書きはそのままです。';
   } catch (error) {
+    showQuickCompanion();
     status.textContent = '保存済み設定を再取得できません: ' + error.message;
   } finally {companionSaving = false; refreshButtons();}
 }
@@ -1258,6 +1409,7 @@ async function applyCreateHandoff() {
   const versionId = query.get('trained_version_id');
   const draftId = query.get('draft_id');
   if (!versionId && !draftId) return;
+  if (advancedDemo && versionId) $('advancedEntry').open = true;
   $(versionId ? 'predictionStudio' : 'appearanceStudio').open = true;
   $('brainControls').open = true;
   $('skinControls').open = true;
@@ -1280,6 +1432,16 @@ async function applyCreateHandoff() {
   }
 }
 if (typeof window !== 'undefined') {
+  if (advancedDemo) {
+    $('play').textContent = '▶ Windowsデモ練習を開始';
+    $('status').textContent = '固定の架空12日間をJavaScriptの簡易ルールで試算します。';
+    $('brainHelp').textContent = 'Windowsデモでは保存した相棒の判断ルール、またはデモ標準設定を使用します。';
+    $('brainSelectLabel').textContent = 'デモ練習で使う判断ルール';
+    $('brainSelect').options[0].textContent = '保存した相棒（なければデモ標準設定）';
+    $('brainNotice').textContent = 'このデモでは保存済み学習版を使用できません。';
+    $('resetBrain').textContent = '学習版の指定を解除してデモで練習する';
+    $('advancedMechanics').textContent = 'Windowsデモの冒険と3モデル比較は同じ架空12日間をJavaScriptの簡易ルールで試算します。外見・色・DRAFT画像は判断に影響しません。冒険の仮想コインは保存せず、受け取った実績XPはローカルに保存します。';
+  }
   applyCreateHandoff().catch(error => {
     handoffPending = false;
     handoffInvalid = true;

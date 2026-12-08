@@ -38,7 +38,8 @@ async function deflateRawBounded(compressed,maxSize){
   return result;
 }
 export async function extractCharacterZip(file){
-  if(!file || file.size<22 || file.size>MAX_ZIP_BYTES)throw invalid('ZIPファイルは12MB以下にしてください。');
+  if(!file || file.size<22)throw invalid();
+  if(file.size>MAX_ZIP_BYTES)throw invalid('ZIPファイルは12MB以下にしてください。');
   const raw=new Uint8Array(await file.arrayBuffer());
   const view=new DataView(raw.buffer,raw.byteOffset,raw.byteLength);
   const u16=at=>view.getUint16(at,true),u32=at=>view.getUint32(at,true);

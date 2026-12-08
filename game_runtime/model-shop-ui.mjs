@@ -54,7 +54,10 @@ async function act(kind,model){
     if(kind==='buy'){
       state=await request('/api/model-shop/buy',{
         id:model.id,expected_revision:state.revision});
-      status(model.name+'を解放しました。更新後も追加料金はありません。残高: '+state.coins+' コイン。');
+      const message=state.purchase_status==='already_owned'
+        ? 'はすでに解放済みです。コインは消費していません。'
+        : 'を解放しました。更新後も追加料金はありません。';
+      status(model.name+message+'残高: '+state.coins+' コイン。');
     }else{
       const outcome=await request('/api/model-shop/practice',{id:model.id});
       status(model.name+'を使用した12日練習: 仮想損益 '+Number(outcome.profit_coins).toLocaleString('ja-JP')+

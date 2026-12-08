@@ -613,12 +613,13 @@ async function loadIndependentParts(files) {
 function inspect(images, frames) {
   const body=images.base,ready=images.ready;
   if (!body || !ready) throw Error('体と通常の顔の2枚は必須です。');
-  if (![1,6].includes(frames) || body.width%frames!==0) {
-    throw Error('体画像は指定コマ数で割り切れる横幅にしてください。');
+  if (![1,6].includes(frames)) throw Error('1コマか6コマを選んでください。');
+  if (body.width%frames!==0) {
+    throw Error('体画像の横幅（'+body.width+'px）は、選んだ'+frames+'コマで割り切れません。');
   }
   const width=body.width/frames,height=body.height;
   if (width<32 || height<32 || width>MAX_FRAME_SIDE || height>MAX_FRAME_SIDE) {
-    throw Error('1コマは32〜1024pxの縦横にしてください。');
+    throw Error(frames+'コマ設定では、1コマが'+width+' × '+height+' pxになります。縦横とも32〜1024pxにしてください。');
   }
   for (const [name,bitmap] of Object.entries(images)) {
     if (bitmap.width!==body.width || bitmap.height!==body.height) {
@@ -898,15 +899,16 @@ window.addEventListener('pageshow',event=>{
   if(event.persisted) void refreshGallery();
 });
 
-// Users select ONE archive; file change automatically loads the four atlases.
+// Users select one archive and its frame count before loading the parts.
 // The archive never leaves this browser and no extracted files are saved.
 async function importCharacterZip(file){
   if(!file || busy)return;
   clearDemoStatus();
   const myEpoch=++epoch;
+  const frames=Number($('frames').value);
   const temp={};
   setBusy(true);
-  status('ZIPから体と表情4種類を自動で読み込んでいます…');
+  status('ZIPから体と顔の画像を読み込んでいます…');
   try{
     const {extractCharacterZip}=await import('/parts-lab/zip-import.mjs');
     if(myEpoch!==epoch)return;
@@ -917,11 +919,11 @@ async function importCharacterZip(file){
       if(files[name])temp[kind]=await decodeFile(files[name],name);
       if(myEpoch!==epoch)return;
     }
-    const next=inspect({...temp},6);
+    const next=inspect({...temp},frames);
     if(myEpoch!==epoch)return;
-    displayLoaded(next,6);
+    displayLoaded(next,frames);
     for(const key of Object.keys(temp))delete temp[key];
-    status('ZIPのキャラを自動で再生しています。体＋表情を読み込みました。表情を変えて確認してください。');
+    status('ZIPの体と顔を'+frames+'コマ設定で読み込みました。');
   }catch(error){
     if(myEpoch===epoch)status(error.message||'ZIPを読み込めませんでした。',true);
   }finally{

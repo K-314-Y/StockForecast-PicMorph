@@ -436,7 +436,7 @@ select{max-width:100%;background:#111c31;border:1px solid #6c809c;color:#fff;bor
  <form id="quickForm" novalidate>
   <div class="simple-fields">
    <label for="quickModel">① 練習に使うAIを選択
-    <select id="quickModel" name="model" required aria-describedby="quickModelHelp"><option value="self">自分のAI（未作成なら標準AI）</option></select>
+    <select id="quickModel" name="model" required aria-describedby="quickModelHelp"><option id="quickSelfModel" value="self">自分のAI</option></select>
    </label>
    <div class="actions simple-model-actions"><button id="quickShop" type="button" aria-controls="advancedEntry">デモAIをショップで探す</button></div>
    <p id="quickModelHelp" class="simple-hint">自分のAIは無料です。デモAIはショップ専用のコインで解放できます。</p>
@@ -590,24 +590,24 @@ select{max-width:100%;background:#111c31;border:1px solid #6c809c;color:#fff;bor
      <p>自分で用意したPNGパーツを登録して、動くキャラとして使えます。</p>
      <section id="pngDropRegistration" class="avatar-drop-registration" aria-labelledby="pngDropTitle">
       <h5 id="pngDropTitle">① PNGをドラッグ＆ドロップして登録</h5>
-      <p>以前の <strong>body / ready / happy / cautious</strong> の4枚（髪・服も任意）、またはパーツ入りZIPをここに入れます。PNG・WebPも読み込めます。</p>
+      <p><strong>body（体）と ready（通常の顔）</strong>は必須です。happy（顔・笑顔）や cautious（顔・心配）がなければ、その表情には通常の顔を使います。PNG・WebPの画像、またはパーツ入りZIPを読み込めます。</p>
       <label for="pngCharacterName">キャラの登録名
        <input id="pngCharacterName" type="text" maxlength="16" placeholder="例：ラベンダー" autocomplete="off">
       </label>
       <div id="pngDropZone" class="png-drop-zone" role="group" tabindex="0" aria-label="PNG画像やZIPをドラッグ＆ドロップ">
-       <strong>ここにPNGパーツ4～6枚かZIPをドロップ</strong>
+       <strong>ここに画像パーツ2～6枚かZIPをドロップ</strong>
        <span>またはファイルを選んでください</span>
        <input id="pngDropFileInput" type="file" multiple accept=".png,.webp,.zip,image/png,image/webp,application/zip">
       </div>
       <button id="pngUsePreparedParts" type="button">用意済みのHatchPet画像パーツを試す</button>
       <details id="pngPartsByRole" class="png-parts-by-role">
        <summary>体・表情・髪・服を個別に選ぶ（PNG / WebP）</summary>
-       <p>自分で用意したパーツを1種類ずつ選べます。体と3つの表情は必須、髪と服は任意です。髪と服は6コマ画像でも、1コマ分の透過PNGでも使えます。</p>
+       <p>髪と服は6コマ画像でも、1コマ分の透過PNGでも使えます。</p>
        <div class="png-parts-inputs">
-        <label for="pngRoleBody">体・土台 <input id="pngRoleBody" type="file" accept="image/png,image/webp"></label>
-        <label for="pngRoleReady">顔・通常 <input id="pngRoleReady" type="file" accept="image/png,image/webp"></label>
-        <label for="pngRoleHappy">顔・笑顔 <input id="pngRoleHappy" type="file" accept="image/png,image/webp"></label>
-        <label for="pngRoleCautious">顔・心配 <input id="pngRoleCautious" type="file" accept="image/png,image/webp"></label>
+        <label for="pngRoleBody">体・土台（必須） <input id="pngRoleBody" type="file" accept="image/png,image/webp"></label>
+        <label for="pngRoleReady">顔・通常（必須） <input id="pngRoleReady" type="file" accept="image/png,image/webp"></label>
+        <label for="pngRoleHappy">顔・笑顔（任意） <input id="pngRoleHappy" type="file" accept="image/png,image/webp"></label>
+        <label for="pngRoleCautious">顔・心配（任意） <input id="pngRoleCautious" type="file" accept="image/png,image/webp"></label>
         <label for="pngRoleOutfit">服（任意） <input id="pngRoleOutfit" type="file" accept="image/png,image/webp"></label>
         <label for="pngRoleHair">髪（任意） <input id="pngRoleHair" type="file" accept="image/png,image/webp"></label>
        </div>
@@ -785,9 +785,9 @@ select{max-width:100%;background:#111c31;border:1px solid #6c809c;color:#fff;bor
   </details>
   <details id="brainControls" class="appearance-controls brain-controls">
    <summary>🧠 練習に使う予測モデルを選ぶ</summary>
-   <p>キャラ制作画面で練習版を保存し「このモデルでゲームへ進む」を押すと、ここで自動的に選択されます。学習済み練習版は固定の架空40点で作られたモデルです。選択中は上の「株価予測の判断ルール」より優先して適用します。外見は変わりません。実際の株価に対する精度は未検証で、対戦には使えません。</p>
+   <p id="brainHelp">キャラ制作画面で練習版を保存し「このモデルでゲームへ進む」を押すと、ここで自動的に選択されます。学習済み練習版は固定の架空40点で作られたモデルです。選択中は上の「株価予測の判断ルール」より優先して適用します。外見は変わりません。実際の株価に対する精度は未検証で、対戦には使えません。</p>
    <button id="loadBrains" type="button">保存した練習版を確認する</button>
-   <label for="brainSelect">練習版を使わない場合は保存した相棒の判断ルールを使用</label>
+   <label id="brainSelectLabel" for="brainSelect">練習版を使わない場合は保存した相棒の判断ルールを使用</label>
    <select id="brainSelect" aria-label="練習で使う予測モデル"><option value="">標準モデル mine</option></select>
    <p id="brainNotice" role="status" aria-live="polite">まだ標準モデルを使用します。</p>
    <button id="resetBrain" type="button" hidden>学習版を使わずに進む（標準・自作相棒へ戻す）</button>
@@ -809,7 +809,8 @@ select{max-width:100%;background:#111c31;border:1px solid #6c809c;color:#fff;bor
   <small id="adventureNote">チームは同じ架空資産に対する2キャラの配分です。銘柄分散や実際の投資ではありません。ひとりでも冒険記録を残せます。チームは任意です。各課題のXPは一度だけで、受取は練習後の「XPを受け取る」ボタンだけ。相棒が未作成でも標準AIで使えます。</small>
   <p id="status" role="status" aria-live="polite">準備完了。練習を始められます。</p>
   <p id="brainStatus" class="brain-note">予測：標準モデル mine（未作成）。保存すると自分で設計した判断ルールで練習します。DRAFTの予測ルールは未適用。</p>
-  <small>未受取のXPがある間は再挑戦を停止します。受け取るか、明示的に辞退してください。</small>
+  <small>未受取のXPがある間は再挑戦を停止します。受け取るか、明示的に辞退してください。同じタブの再読み込みで復元できます（練習完了から10分間、サーバー稼働中のみ）。</small>
+  <p id="practiceStorage" role="status"></p>
  </div>
 </section>
 <section class="panel" id="modelLabSection" aria-labelledby="modelLabTitle">
@@ -935,7 +936,7 @@ select{max-width:100%;background:#111c31;border:1px solid #6c809c;color:#fff;bor
  </div>
  <div class="reward"><span class="eyebrow">STEP 03 / 育成</span><h3>練習XPを受け取ろう</h3>
  <p>XPは課題ごとに一度だけ。再練習しても同じ実績でXPは増えません。</p>
- <div class="actions"><button id="claim" type="button" class="primary" disabled>XPを受け取る</button><button id="discard" type="button" hidden>報酬を辞退して再挑戦</button></div>
+ <div class="actions"><button id="claim" type="button" class="primary" disabled>XPを受け取る</button><button id="discard" type="button" hidden>報酬を辞退して再挑戦</button><button id="cancelDiscard" type="button" hidden>辞退を取り消す</button></div>
  <p id="reward" role="status" aria-live="polite"></p>
  <p id="growthCelebration" role="status" aria-live="polite" aria-atomic="true"></p></div>
  <small>ここに表示される損益は架空コインの結果で、市場予測の本番実績やランキングには加えません。</small>
@@ -948,7 +949,7 @@ select{max-width:100%;background:#111c31;border:1px solid #6c809c;color:#fff;bor
  <small>XPはキャラクターごとの記録です。各課題につき一度だけ、練習後に「XPを受け取る」を押すと記録されます。利益や予測精度では増えません。</small>
 </section>
 <details class="panel details"><summary>詳しい仕組みと注意事項</summary>
-<p>JavaScriptゲームエンジン実験版です。予測の頭脳は標準モデルmine、保存した相棒の判断ルール、学習済み練習版から使用対象を選択できます。学習済み練習版を選んだ時は相棒フォームの判断ルールは適用されず、外見・色・DRAFT画像は予測に影響しません。V6のOfficialには一切影響しません。架空12ステップの練習結果だけを扱い、実相場の予測能力を証明しません。練習中の仮想投資コインは保存されません。モデルショップの使用権とコイン残高は別管理で保存されます。XPは練習実績として1回だけ別保存されます。Node側の保存データはPythonゲームとは別です。</p>
+<p id="advancedMechanics">JavaScriptゲームエンジン実験版です。予測の頭脳は標準モデルmine、保存した相棒の判断ルール、学習済み練習版から使用対象を選択できます。学習済み練習版を選んだ時は相棒フォームの判断ルールは適用されず、外見・色・DRAFT画像は予測に影響しません。V6のOfficialには一切影響しません。架空12ステップの練習結果だけを扱い、実相場の予測能力を証明しません。練習中の仮想投資コインは保存されません。モデルショップの使用権とコイン残高は別管理で保存されます。XPは練習実績として1回だけ別保存されます。Node側の保存データはPythonゲームとは別です。</p>
 </details>
 </details>
 </main><script type="module" src="/demo.mjs"></script><script type="module" src="/crop-editor.mjs"></script><script type="module" src="/arena-ui.mjs"></script><script type="module" src="/model-lab-ui.mjs"></script><script type="module" src="/model-shop-ui.mjs"></script><script type="module" src="/quick-home.mjs"></script></body></html>

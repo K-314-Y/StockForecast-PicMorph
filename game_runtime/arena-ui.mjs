@@ -1,5 +1,8 @@
 /** Game's optional read-only fair comparison panel. Never asks for XP or writes models. */
+import {loadActiveAvatarPortrait, readActiveAvatar, sameActiveAvatar} from './generated-avatar.mjs';
+
 const $ = id=>document.getElementById(id);
+const advancedDemo = document.body?.dataset?.advancedSynthetic === 'demo';
 const SLOTS=['mine','owl','turtle'];
 const SELECTS={mine:'arenaMine',owl:'arenaOwl',turtle:'arenaTurtle'};
 const TRAINED=/^tv_[0-9a-f]{32}$/;
@@ -11,9 +14,9 @@ const coins=value=>Number(value).toLocaleString('ja-JP',{maximumFractionDigits:2
 const signed=value=>(value>0?'+':'')+coins(value);
 function status(message){$('arenaStatus').textContent=message;}
 function controls(){
-  $('arenaLoad').disabled=busy;
+  $('arenaLoad').disabled=advancedDemo||busy;
   $('arenaRun').disabled=busy;
-  for(const id of Object.values(SELECTS))$(id).disabled=busy;
+  for(const id of Object.values(SELECTS))$(id).disabled=advancedDemo||busy;
 }
 async function get(path,body) {
   const response=await fetch(path,body===undefined?undefined:{
@@ -29,7 +32,7 @@ function choices(){
   return Object.fromEntries(SLOTS.map(slot=>[slot,$(SELECTS[slot]).value]));
 }
 async function loadModels(){
-  if(busy)return;
+  if(advancedDemo||busy)return;
   busy=true;controls();status('学習済みモデルを読み込んでいます…');
   try{
     const data=await get('/api/trained/versions');
@@ -61,7 +64,23 @@ async function loadModels(){
     status('学習版を取得できません: '+error.message+'。既存の選択で比較できます。');
   }finally{busy=false;controls();}
 }
-function buildAvatar(fighter){
+function isOwnModel(fighter){
+  return fighter?.slot==='mine' && fighter.choice==='self' &&
+    (fighter.kind==='authored_companion' || fighter.kind==='standard_mine');
+}
+async function loadOwnArtwork(activeRecord){
+  const portrait=await loadActiveAvatarPortrait(AbortSignal.timeout(8000),activeRecord).catch(()=>null);
+  if(portrait)return {portrait};
+  try {
+    const response=await fetch('/api/artwork',{signal:AbortSignal.timeout(8000)});
+    if(!response.ok)return null;
+    const record=await response.json();
+    if(record?.slots?.base?.exists===true && Number.isSafeInteger(record.revision) && record.revision>0)
+      return {src:'/api/artwork/image/base?revision='+record.revision};
+  } catch {}
+  return null;
+}
+function buildAvatar(fighter,ownArtwork){
   const persona=fighter.persona;
   const root=document.createElement('div');
   root.className='arena-avatar';
@@ -84,13 +103,25 @@ function buildAvatar(fighter){
   const bangs=document.createElement('div');bangs.className='av-bangs';
   const ribbon=document.createElement('div');ribbon.className='av-ribbon';
   root.append(hair,outfit,face,bangs,ribbon);
-  // Only the user's own authored model can wear their uploaded artwork.
-  // A trained version uses its own blueprint image, never the global artwork.
-  const ownArtwork=fighter.slot==='mine' && fighter.choice==='self' &&
-    (fighter.kind==='authored_companion' || fighter.kind==='standard_mine');
+  const own=isOwnModel(fighter);
   const trainedArtwork=fighter.kind==='trained_practice_only' &&
     /^bp_[a-f0-9]{32}$/.test(fighter.source_draft_id||'');
-  if(ownArtwork || trainedArtwork){
+  function loaded(label){
+    root.dataset.artwork='loaded';
+    root.setAttribute('aria-label',fighter.name+'。'+persona.label+'の予測モデル。'+label);
+  }
+  function fallback(){
+    root.dataset.artwork='fallback';
+    root.setAttribute('aria-label',fighter.name+'。'+persona.label+
+      'の予測モデル。簡易2Dキャラを表示中');
+  }
+  const src=trainedArtwork ? '/api/appearance/image/'+fighter.source_draft_id : own && ownArtwork?.src;
+  if(own && ownArtwork?.portrait){
+    ownArtwork.portrait.className='av-image';
+    ownArtwork.portrait.setAttribute('aria-hidden','true');
+    root.append(ownArtwork.portrait);
+    loaded('登録キャラを表示中');
+  } else if(src){
     const portrait=document.createElement('img');
     portrait.className='av-image';
     // The parent already has role=img and an accessible name.
@@ -99,21 +130,14 @@ function buildAvatar(fighter){
     portrait.decoding='async';
     portrait.width=106;
     portrait.height=146;
-    portrait.onload=()=>{
-      root.dataset.artwork='loaded';
-      root.setAttribute('aria-label',fighter.name+'。'+persona.label+
-        'の予測モデル。保存したイラストを表示中');
-    };
+    portrait.onload=()=>loaded('保存したイラストを表示中');
     portrait.onerror=()=>{
       portrait.remove();
-      root.dataset.artwork='fallback';
-      root.setAttribute('aria-label',fighter.name+'。'+persona.label+
-        'の予測モデル。イラスト未登録のため簡易2Dキャラを表示中');
+      fallback();
     };
-    portrait.src=ownArtwork ? '/api/artwork/image/base' :
-      '/api/appearance/image/'+fighter.source_draft_id;
+    portrait.src=src;
     root.append(portrait);
-  }
+  } else if(own)fallback();
   return root;
 }
 function dayReaction(fighter,prevPrice,nextPrice,signal){
@@ -187,7 +211,7 @@ function drawChart(data){
   label('高 '+coins(high),56,23);
   label('低 '+coins(low),330,23);
 }
-function showResult(data) {
+function showResult(data,ownArtwork) {
   if(data?.mode!=='PRACTICE_SYNTHETIC_ONLY'||data.comparison_only!==true||
      data.xp_awarded!==false||data.gear_applied!==false||
      data.period_steps!==12||!Array.isArray(data.prices)||data.prices.length!==13||
@@ -209,7 +233,8 @@ function showResult(data) {
      }))throw Error('比較結果の形式が不正です');
   match=data;
   $('arenaOutput').hidden=false;
-  $('arenaSummary').textContent='同じ12日・各'+coins(data.initial_coins_per_model)+
+  $('arenaSummary').textContent=(data.forecast_engine==='windows-js-demo'?'Windowsデモ · ':'')+
+    '同じ12日・各'+coins(data.initial_coins_per_model)+
     'コイン・手数料'+coins(data.fee_rate_pct)+'%。買って保有した場合：'+
     signed(data.benchmark_buy_hold_pct)+'%。XPなし、架空データのみ。';
   drawChart(data);
@@ -220,7 +245,7 @@ function showResult(data) {
     const f=data.fighters[slot];
     const article=document.createElement('article');
     article.className='arena-fighter';
-    const avatar=buildAvatar(f);
+    const avatar=buildAvatar(f,ownArtwork);
     const info=document.createElement('div');
     info.className='arena-fighter-info';
     const title=document.createElement('strong');
@@ -283,12 +308,18 @@ async function compare(){
   match=null;
   status('同じ架空相場で3モデルを計算しています…');
   try{
+    const active=chosen.mine==='self' ? await readActiveAvatar(AbortSignal.timeout(8000)) : null;
     const data=await get('/api/compare',{contenders:chosen});
     if(!SLOTS.every(slot=>data.fighters?.[slot]?.choice===chosen[slot])) {
       throw Error('選択モデルと比較結果が一致しません');
     }
-    showResult(data);
-    status('比較完了。順位は固定架空12日間の仮想損益によるもので、予測精度の実績ではありません。');
+    const ownArtwork=isOwnModel(data.fighters.mine) ? await loadOwnArtwork(active) : null;
+    if(active && !sameActiveAvatar(active,await readActiveAvatar(AbortSignal.timeout(8000)))) {
+      throw Error('比較中に表示キャラが変更されました。もう一度比較してください');
+    }
+    showResult(data,ownArtwork);
+    status((advancedDemo?'デモ比較完了。':'比較完了。')+
+      '順位は固定架空12日間の仮想損益によるもので、予測精度の実績ではありません。');
   }catch(error){
     $('arenaOutput').hidden=true;
     status('比較できません: '+error.message);
@@ -296,4 +327,12 @@ async function compare(){
 }
 $('arenaLoad').addEventListener('click',loadModels);
 $('arenaRun').addEventListener('click',compare);
+if(advancedDemo){
+  $('arenaTitle').textContent='Windowsデモ · 3モデル比較';
+  $('arenaRun').textContent='3モデルでデモ比較';
+  $('arenaMine').options[0].textContent='保存した相棒（なければデモ標準設定）';
+  $('arenaOwl').options[0].textContent='フクロウ（デモ）';
+  $('arenaTurtle').options[0].textContent='カメ（デモ）';
+  status('保存した相棒の判断ルールまたはデモ標準設定と、固定のライバル2体を比較します。学習版は使用できません。');
+}
 controls();

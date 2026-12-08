@@ -99,8 +99,11 @@ async function durableWrite(file,value) {
     await handle.sync();
     await handle.close();handle=null;
     await rename(tmp,file);
-    const dirHandle=await open(dir,'r');
-    try {await dirHandle.sync();} finally {await dirHandle.close();}
+    // Node cannot fsync a directory on Windows. The file is flushed before replacement.
+    if (process.platform !== 'win32') {
+      const dirHandle=await open(dir,'r');
+      try {await dirHandle.sync();} finally {await dirHandle.close();}
+    }
   } finally {
     if(handle) await handle.close();
     await unlink(tmp).catch(e=>{if(e.code!=='ENOENT')throw e;});

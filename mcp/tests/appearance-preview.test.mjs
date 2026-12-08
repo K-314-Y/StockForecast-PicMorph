@@ -169,7 +169,16 @@ test('UI keeps draft visuals separate from saved companion rules, falls back on 
   assert.equal(get('chibi').hidden,false);
   assert.match(get('skinStatus').textContent,/初期外見に戻しました/);
   assert.deepEqual(calls,['/api/growth','/api/looks','/api/companion','/api/artwork','/api/appearance/drafts']);
-  assert.doesNotMatch(script,/localStorage|sessionStorage|indexedDB/);
+  // Only the opaque, server-authoritative pending XP ticket may live in this tab.
+  // Appearance, model parameters and reward records must never use browser storage.
+  assert.doesNotMatch(script,/localStorage|indexedDB/);
+  const storageCalls=script.split('\n').filter(line=>/sessionStorage/.test(line)).map(line=>line.trim());
+  assert.deepEqual(storageCalls,[
+    'if (value === null) window.sessionStorage.removeItem(pendingKey);',
+    'else window.sessionStorage.setItem(pendingKey, value);',
+    'const stored = window.sessionStorage.getItem(pendingKey);',
+  ]);
+  assert.match(script,/savePending\(ticket\)/);
 });
 
 test('the demo atlas route serves exact bytes and accepts only same-origin GET to the fixed path',async()=>{

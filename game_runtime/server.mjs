@@ -94,6 +94,8 @@ const REVISIONS = ['source_revision', 'lineup_revision', 'growth_revision'];
 const MARKET_ID = /^mkt_[a-f0-9]{24}$/;
 const TRAINED_ID = /^tv_[0-9a-f]{32}$/;
 const SLOTS = ['mine', 'owl', 'turtle'];
+const ADVANCED_DEMO_ENGINE = 'windows-js-demo';
+const ADVANCED_DEMO_TRAINED_UNAVAILABLE = 'Windowsデモでは保存済み学習版を使用できません';
 
 function failure(message, status = 503) {
   return Object.assign(new Error(message), {status});
@@ -364,6 +366,7 @@ async function getBody(req, limit = MAX_REQUEST, parse = JSON.parse) {
 export function createGameServer({store = createGrowthStore(), loadSnapshot,
                                   predict = pythonPredict, historicalPredict = pythonHistoricalPredict,
                                   quickPracticeSnapshot = null, quickPracticePredict = null,
+                                  advancedSynthetic = null,
                                   historicalBatchPredict = pythonMarketBatchPredict,
                                   adjustedSplitPredict = pythonAdjustedSplitPredict,
                                   companionStore = createCompanionStore(),
@@ -444,20 +447,33 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
   const hasQuickPracticeOverride = quickPracticeSnapshot !== null || quickPracticePredict !== null;
   const readQuickPracticeSnapshot = quickPracticeSnapshot ?? loadSnapshot;
   const runQuickPracticePredict = quickPracticePredict ?? predict;
+  if (advancedSynthetic !== null &&
+      (typeof advancedSynthetic.snapshot !== 'function' || typeof advancedSynthetic.predict !== 'function')) {
+    throw Error('Advanced synthetic mode requires both snapshot and predict');
+  }
+  const readAdvancedSnapshot = advancedSynthetic === null ? loadSnapshot : () => advancedSynthetic.snapshot(store);
+  const runAdvancedPredict = advancedSynthetic === null ? predict : advancedSynthetic.predict;
+  const advancedDemoMetadata = advancedSynthetic === null ? {} : {forecast_engine: ADVANCED_DEMO_ENGINE};
   let inFlight = 0;
   const tickets = new Map();
   const TICKET_TTL_MS = 10 * 60 * 1000;
-  function createTicket(allocations) {
+  function createTicket(allocations, result) {
     if (tickets.size > 128) {
       for (const [key, item] of tickets) {
-        if (item.expires < Date.now() || item.used) tickets.delete(key);
+        if (item.expires <= Date.now() || item.state !== 'pending') tickets.delete(key);
       }
       if (tickets.size > 128) tickets.delete(tickets.keys().next().value);
     }
     const token = randomBytes(24).toString('hex');
     tickets.set(token, {allocations: {...allocations},
-      expires: Date.now() + TICKET_TTL_MS, used: false, busy: false});
+      expires: Date.now() + TICKET_TTL_MS, state: 'pending', busy: false, result});
     return token;
+  }
+
+  function ticketState(item) {
+    if (!item) return 'missing';
+    if (item.state !== 'pending') return item.state;
+    return item.expires <= Date.now() ? 'expired' : 'pending';
   }
 
   const server = createServer(async (req, res) => {
@@ -962,7 +978,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
     }
     if (req.method === 'GET' && path === '/health') {
       return json(res, 200, {status: 'ok', mode: 'PRACTICE_SYNTHETIC_ONLY',
-        game_runtime: 'node', forecaster: 'python-model-only',
+        game_runtime: 'node', forecaster: advancedSynthetic === null ? 'python-model-only' : ADVANCED_DEMO_ENGINE,
         xp: 'node-tutorial-only', server_only: true, multiuser: false});
     }
     if (req.method === 'GET' && path === '/api/trained/versions') {
@@ -1122,6 +1138,9 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
           '<p id="windowsQuickPracticeNotice" class="simple-risk" role="note">Windowsプレビュー簡易デモ：この環境のかんたん練習はLinux本番のPython予測エンジンを使わず、固定モデルと簡易ルールによる架空相場のデモ試算のみを行います（実相場の予測や本番の予測機能は動作していません）。</p>\n <form id="quickForm" novalidate>'
         ));
       }
+      if (!script && advancedSynthetic !== null) {
+        body = Buffer.from(body.toString('utf8').replace('<body>', '<body data-advanced-synthetic="demo">'));
+      }
       res.writeHead(200, {'Content-Type': script ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8',
         'Content-Length': body.length, 'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY',
@@ -1129,7 +1148,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       return res.end(body);
     }
     if (req.method !== 'POST' ||
-        ![ACTIVE_CHARACTER_API,'/api/practice','/api/practice/preview','/api/compare','/api/model-lab/compare','/api/model-lab/historical','/api/model-shop/buy','/api/model-shop/practice','/api/quick-practice','/api/training/complete','/api/companion','/api/looks','/api/artwork'].includes(path)) {
+        ![ACTIVE_CHARACTER_API,'/api/practice','/api/practice/preview','/api/compare','/api/model-lab/compare','/api/model-lab/historical','/api/model-shop/buy','/api/model-shop/practice','/api/quick-practice','/api/training/complete','/api/training/status','/api/training/discard','/api/companion','/api/looks','/api/artwork'].includes(path)) {
       return json(res, 404, {error: '見つかりません'});
     }
     if (inFlight >= 2) return json(res, 429, {error: '処理が混雑しています'});
@@ -1338,6 +1357,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
         if (names !== 'contenders') throw failure('比較する3モデルだけ指定してください',400);
         const choices = validateContenders(payload.contenders);
         const selected = [...new Set(Object.values(choices).filter(x => TRAINED_ID.test(x)))];
+        if (advancedSynthetic !== null && selected.length) throw failure(ADVANCED_DEMO_TRAINED_UNAVAILABLE, 403);
         const versions = new Map();
         for (const id of selected) {
           const found = await trainedVersion(id);
@@ -1351,7 +1371,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
         }
         const companion = await companionStore.read();
         const ownLook = choices.mine === 'self' ? await lookStore.read() : null;
-        const snapshot = await loadSnapshot();
+        const snapshot = await readAdvancedSnapshot();
         let models = modelPlanFromSnapshot(snapshot, null);
         if (choices.mine === 'self') models = applyCompanion(models, companion);
         const metadata = {};
@@ -1374,12 +1394,14 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
                 appearance:{look:ownLook?.created ? ownLook.look : null,
                   companion:companion.created ? companion.companion : null}};
           } else {
+            const rival = slot === 'owl' ? 'フクロウ' : 'カメ';
             metadata[slot] = {kind:'preset_rival',
-              name:slot === 'owl' ? 'フクロウ（既存）' : 'カメ（既存）'};
+              name:rival + (advancedSynthetic === null ? '（既存）' : '')};
           }
+          if (advancedSynthetic !== null) metadata[slot].name += '（デモ）';
         }
-        const plan = await predict(models);
-        const after = await loadSnapshot();
+        const plan = await runAdvancedPredict(models);
+        const after = await readAdvancedSnapshot();
         for (const key of REVISIONS) {
           if (snapshot[key] !== after[key]) {
             throw failure('比較中に既存モデルが変更されました。再実行してください',409);
@@ -1398,22 +1420,34 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
             throw failure('比較中に学習版が変更されました。再実行してください',409);
           }
         }
-        return json(res,200,makeFairComparison(plan,choices,metadata));
+        return json(res,200,{...makeFairComparison(plan,choices,metadata), ...advancedDemoMetadata});
       }
-      if (path === '/api/training/complete') {
-        if (names !== 'expected_growth_revision|ticket' ||
-            typeof payload.ticket !== 'string' ||
-            !/^[a-f0-9]{48}$/.test(payload.ticket)) {
-          throw failure('練習終了時の受取券と育成revisionが必要です', 400);
+      if (path === '/api/training/complete' || path === '/api/training/status' ||
+          path === '/api/training/discard') {
+        const complete = path === '/api/training/complete';
+        if (names !== (complete ? 'expected_growth_revision|ticket' : 'ticket') ||
+            typeof payload.ticket !== 'string' || !/^[a-f0-9]{48}$/.test(payload.ticket)) {
+          throw failure('練習終了時の受取券を確認してください', 400);
         }
         const item = tickets.get(payload.ticket);
-        if (!item || item.used || item.busy || item.expires < Date.now()) {
-          throw failure('受取券が無効です。もう一度練習してください', 409);
+        const state = ticketState(item);
+        if (path === '/api/training/status') {
+          return json(res, 200, state === 'pending' ? {state, result:item.result} : {state});
+        }
+        if (!complete && state !== 'pending') return json(res, 200, {state});
+        if (state !== 'pending' || item.busy) {
+          throw failure('受取券が無効か、処理中です', 409);
+        }
+        if (!complete) {
+          item.state = 'discarded';
+          item.result = null;
+          return json(res, 200, {state:item.state});
         }
         item.busy = true;
         try {
           const earned = await store.complete(item.allocations, payload.expected_growth_revision);
-          item.used = true; // successful claim: no repeat, even if earned XP was zero
+          item.state = 'used'; // Successful claim consumes the ticket even when it earns zero XP.
+          item.result = null;
           return json(res, 200, earned);
         } finally {item.busy = false;}
       }
@@ -1432,6 +1466,11 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
           (typeof selectedId !== 'string' || !TRAINED_ID.test(selectedId))) {
         throw failure('保存済み練習版IDが不正です', 400);
       }
+      if (!preview && advancedSynthetic !== null && selectedId !== null) {
+        throw failure(ADVANCED_DEMO_TRAINED_UNAVAILABLE, 403);
+      }
+      const readPracticeSnapshot = preview ? loadSnapshot : readAdvancedSnapshot;
+      const runPracticePredict = preview ? predict : runAdvancedPredict;
       // Candidate belongs to THIS request only. It cannot be written by preview.
       const candidate = preview && Object.hasOwn(payload, 'candidate') ?
         validateCompanion(payload.candidate) : null;
@@ -1445,15 +1484,15 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
         throw failure('練習版モデルを確認できません');
       }
       const companion = await companionStore.read();
-      const snapshot = await loadSnapshot();
+      const snapshot = await readPracticeSnapshot();
       const modelPlan = modelPlanFromSnapshot(snapshot, brain?.model || null);
       const effectiveCompanion = candidate === null ?
         companion : {revision:companion.revision, created:true, companion:candidate};
-      const plan = await predict(selectedId === null ?
+      const plan = await runPracticePredict(selectedId === null ?
         applyCompanion(modelPlan, effectiveCompanion) : modelPlan);
       // Re-read current model and progression so a concurrent edit never produces
       // a result incorrectly labelled with the latest model revision.
-      const after = await loadSnapshot();
+      const after = await readPracticeSnapshot();
       for (const key of REVISIONS) {
         if (snapshot[key] !== after[key]) throw failure('モデル変更と重なりました。再実行してください', 409);
       }
@@ -1469,7 +1508,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       if (companion.revision !== (await companionStore.read()).revision) {
         throw failure('相棒変更と重なりました。再実行してください', 409);
       }
-      return json(res, 200, {...result,
+      const response = {...result, ...(preview ? {} : advancedDemoMetadata),
         // Companion metadata is retained, but never claims its rules were used when a
         // saved training version overrides it.  The brain field is authoritative.
         preview_only:preview,
@@ -1491,8 +1530,10 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
         source_revision: snapshot.source_revision,
         lineup_revision: snapshot.lineup_revision,
         growth_revision: snapshot.growth_revision,
-        training_ticket: !preview && Object.values(allocations).some(x => x > 0) ? createTicket(allocations) : null,
-      });
+      };
+      const training_ticket = !preview && Object.values(allocations).some(x => x > 0) ?
+        createTicket(allocations, response) : null;
+      return json(res, 200, {...response, training_ticket});
     } catch (error) {
       const status = error?.status || (/不正|配分|100%|整数/.test(error?.message) ? 400 : 503);
       return json(res, status, {error: status >= 500 ? 'ゲームサーバーの準備ができていません' : error.message});

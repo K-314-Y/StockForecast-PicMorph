@@ -53,6 +53,10 @@ async function mount(models=[],chatgpt=false) {
     if(id==='quickChatGPT')node.dataset.chatgptDialogue=chatgpt?'enabled':'disabled';
     nodes.set(id,node);
   }
+  const selfOption=nodes.get('quickSelfModel');
+  selfOption.textContent=html.match(/<option id="quickSelfModel"[^>]*>([^<]+)<\/option>/)[1];
+  nodes.get('quickModel').append(selfOption);
+  nodes.get('quickModel').value=selfOption.value;
   document={getElementById:id=>nodes.get(id)||null,createElement:tag=>new Element(tag)};
   const state={models,session:async()=>({connected:true,sharing:true}),dialogue:async()=>({status:'ok',commentary:'何を重視しましたか？'}),practice:async body=>({
     mode:'SIMPLE_SYNTHETIC_PRACTICE_ONLY',real_market:false,persisted:false,
@@ -318,7 +322,39 @@ test('mobile creator select can shrink within its grid without clipping the page
 
 test('practice heading connects the companion to twelve days and retains the standard AI fallback',()=>{
   assert.match(html,/<h2 id="simpleHomeTitle">この相棒と12日間を練習<\/h2>/);
-  assert.match(html,/<select id="quickModel"[^>]*>[\s\S]*?<option value="self">自分のAI（未作成なら標準AI）<\/option>/);
+  assert.match(html,/<select id="quickModel"[^>]*>[\s\S]*?<option id="quickSelfModel" value="self">自分のAI<\/option>/);
+});
+
+test('the saved self label updates confirmation without changing the selected model',async()=>{
+  const {get,fire,state}=await mount([{id:'demo',name:'デモ',owned:true}]);
+  const select=get('quickModel');
+  const option=get('quickSelfModel');
+  const update=async label=>{
+    option.textContent=label;
+    await fire('quickSelfModel','savedcompanionchange');
+  };
+  await fire('quickForm','submit');
+  await update('自分のAI（相棒：QA Companion）');
+  assert.equal(get('quickReview').hidden,false);
+  assert.match(get('quickReviewText').textContent,/AI：自分のAI（相棒：QA Companion）/);
+  await update('自分のAI（相棒の保存状況を確認できません）');
+  assert.match(get('quickReviewText').textContent,/保存状況を確認できません/);
+  select.value='demo';
+  await fire('quickModel','change');
+  await fire('quickForm','submit');
+  await update('自分のAI（標準AI）');
+  await fire('companionReturn');
+  assert.equal(select.value,'demo');
+  assert.match(get('quickReviewText').textContent,/AI：デモ（解放済み）/);
+  select.value='self';
+  await fire('quickForm','submit');
+  assert.match(get('quickReviewText').textContent,/AI：自分のAI（標準AI）/);
+
+  await update('自分のAI（相棒：QA Companion）');
+  const practice=state.practice;
+  state.practice=async body=>({...await practice(body),model_id:'self',companion_name:null});
+  await fire('quickRun');
+  assert.match(get('quickResult').children[1].textContent,/今回のAI：自分のAI（標準AI）/);
 });
 
 test('shop and editor navigation opens details, scrolls and focuses the destination',async()=>{
