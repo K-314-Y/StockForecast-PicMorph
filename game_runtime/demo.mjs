@@ -113,8 +113,9 @@ $('scene').addEventListener('animationend', event => {
 });
 
 function chooseDay(index) {
-  if (!result || index < 0 || index >= result.decisions.length) return;
+  if (!result || !Number.isInteger(index) || index < 0 || index >= result.decisions.length) return;
   dayIndex = index;
+  if (ticket) savePending(index === 0 ? ticket : `${ticket}:${index}`);
   for (const [i, button] of [...$('days').children].entries()) {
     button.setAttribute('aria-pressed', String(i === index));
   }
@@ -139,7 +140,7 @@ function chooseDay(index) {
   refreshButtons();
 }
 
-function showResult(value) {
+function showResult(value, initialDay = 0) {
   if (value.mode !== 'PRACTICE_SYNTHETIC_ONLY' ||
       !Array.isArray(value.decisions) || value.decisions.length !== 12 ||
       !Array.isArray(value.equity_path) || value.equity_path.length !== 13 ||
@@ -200,7 +201,7 @@ function showResult(value) {
   }
   $('result').hidden = false;
   $('play').textContent = demo ? '↻ もう一度デモ練習する' : '↻ もう一度練習する';
-  chooseDay(0);
+  chooseDay(initialDay);
 }
 
 function savePending(value) {
@@ -234,7 +235,7 @@ async function checkPending(restore = false) {
   if (value.state === 'pending' && Array.isArray(value.result?.decisions) &&
       value.result.decisions.length === 12) {
     if (restore) {
-      showResult(value.result);
+      showResult(value.result, dayIndex);
       $('status').textContent = '未受取の練習結果を復元しました。';
       $('reward').textContent = pendingReward;
     }
@@ -770,8 +771,12 @@ function restorePractice() {
   if (typeof window !== 'undefined') {
     try {
       const stored = window.sessionStorage.getItem(pendingKey);
-      if (validTicket(stored)) {
-        ticket = stored;
+      const separator = stored?.indexOf(':') ?? -1;
+      const token = separator < 0 ? stored : stored.slice(0, separator);
+      if (validTicket(token)) {
+        const savedDay = separator < 0 ? '' : stored.slice(separator + 1);
+        dayIndex = /^(?:[0-9]|1[01])$/.test(savedDay) ? Number(savedDay) : 0;
+        ticket = token;
         $('advancedEntry').open = true;
       } else if (stored !== null) {
         savePending(null);
