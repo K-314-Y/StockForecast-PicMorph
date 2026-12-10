@@ -5,7 +5,7 @@ const metadataTools=[
   'get_my_character_sheet','list_my_trained_brains',
 ];
 const privateReaders=[
-  'view_my_artwork_image','preview_my_companion',
+  'view_my_artwork_image','preview_my_companion','list_independent_parts',
 ];
 const imageDisclosureApproval=[
   'inspect_character_image_for_parts','preview_segment_candidate',
@@ -13,7 +13,7 @@ const imageDisclosureApproval=[
 const privateWriters=[
   'save_my_companion','save_my_look','generate_character_parts',
   'package_character_parts','register_demo_character',
-  'save_segment_candidate',
+  'save_segment_candidate','register_independent_part',
 ];
 
 export function verifyPluginTools(tools,{readOnly=false}={}) {

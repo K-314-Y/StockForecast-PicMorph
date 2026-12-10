@@ -425,7 +425,7 @@ models or XP. Windows shows the interface but cannot register PNG files.
 ## AI-guided part cutout (Sprint 94, private MCP)
 
 This adds three tools to the existing creature-lab-companion MCP; there is
-no new MCP server. The full authorized endpoint offers 16 tools and the
+no new MCP server. The full authorized endpoint offers 18 tools and the
 separate read-only metadata endpoint continues to expose only 6.
 
 Workflow:
