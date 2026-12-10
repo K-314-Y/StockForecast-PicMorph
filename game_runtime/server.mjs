@@ -306,7 +306,7 @@ export async function resolveTrainedVersion(versionId) {
   });
 }
 
-function json(res, status, data) {
+function json(res, status, data, headers) {
   const body = Buffer.from(JSON.stringify(data));
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -316,6 +316,7 @@ function json(res, status, data) {
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
     'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+    ...headers,
   });
   res.end(body);
 }
@@ -366,6 +367,7 @@ async function getBody(req, limit = MAX_REQUEST, parse = JSON.parse) {
 export function createGameServer({store = createGrowthStore(), loadSnapshot,
                                   predict = pythonPredict, historicalPredict = pythonHistoricalPredict,
                                   quickPracticeSnapshot = null, quickPracticePredict = null,
+                                  quickPracticeHistory = null,
                                   advancedSynthetic = null,
                                   historicalBatchPredict = pythonMarketBatchPredict,
                                   adjustedSplitPredict = pythonAdjustedSplitPredict,
@@ -393,6 +395,15 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
     chatgptDialogue = createChatGPTPlanDialogue({client:chatgptClient});
   }
   if (chatgptDialogue !== null && typeof chatgptDialogue !== 'function') throw Error('Invalid chatgptDialogue injection');
+  const {archive,renderHistory}=quickPracticeHistory ?? {};
+  if (quickPracticeHistory !== null && (typeof archive !== 'function' || typeof renderHistory !== 'function')) {
+    throw Error('quickPracticeHistory requires both archive and renderHistory');
+  }
+  async function readQuickPracticeHistory() {
+    const html=await quickPracticeHistory.renderHistory();
+    if (typeof html!=='string' || !html.trim()) throw Error('History unavailable');
+    return html;
+  }
   const characterDemos=createCharacterDemoCatalog(catalogRoot);
   const isRegisteredDemo=async id=>(await characterDemos.list()).some(item=>item.generated_id===id);
   let demoImagesInFlight=0;
@@ -491,6 +502,17 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       return json(res, 400, {error: 'リクエストURLが不正です'});
     }
     const rawPath = req.url.split('?')[0];
+    if (req.method==='GET' && path==='/windows-practice-history' && renderHistory) {
+      try {
+        const html=await readQuickPracticeHistory();
+        res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',
+          'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer',
+          'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"});
+        return res.end(html);
+      } catch {
+        return json(res,503,{error:'練習履歴を開けません'});
+      }
+    }
     if (ACCESSORY_ANALYSIS_ASSETS.has(rawPath) || ACCESSORY_ANALYSIS_ASSETS.has(path)) {
       if (req.method!=='GET' || req.url!==path || process.platform!=='linux' || !accessoryAnalysisStore ||
           (req.headers.origin!==undefined && req.headers.origin!==`http://${req.headers.host}`)) {
@@ -1244,7 +1266,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
             effective_hash_changed:result.model_sha256!==applied.effective_sha256,
             trained:false,real_market:false,persisted:false};
         }
-        return json(res,200,{
+        const response={
           mode:'SIMPLE_SYNTHETIC_PRACTICE_ONLY',
           scenario_token:scenarioToken, scenario_kind:scenarioKind,
           scenario_notice:scenarioKind==='replay' ?
@@ -1275,7 +1297,17 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
           xp_awarded:false,
           notice:(hasQuickPracticeOverride ? '【Windowsプレビュー簡易デモ】Linux本番のPython予測エンジンではなく、固定モデルと簡易ルールによる架空相場のデモ試算です（本番の予測機能は動作していません）。 ' : '') + '統計的に架空の価格です。現実的な市場再現やバックテストではありません。架空相場の終値ベースで損益倍率を試算しています。資金が0になれば途中終了し復活しません。実際の強制決済とは異なり、所持コインも注文も変更しません。',
           ...(accessorySummary ? {accessory_analysis:accessorySummary} : {}),
-        });
+        };
+        if (!archive) return json(res,200,response);
+        try {
+          if (await quickPracticeHistory.archive(structuredClone(response))!==true) {
+            throw Error('History archive not confirmed');
+          }
+          await readQuickPracticeHistory();
+        } catch {
+          return json(res,503,{error:'練習履歴の保存・表示を確認できません'});
+        }
+        return json(res,200,response,{'X-CreatureLab-Practice-Archived':'1'});
       }
       if (path === '/api/model-shop/buy') {
         return json(res,200,await modelShopStore.purchase(payload));

@@ -91,11 +91,13 @@ test('Windows quick practice is offline, supports replay and leaves saves untouc
  try{
   const game=await dispatch(server,'/game');
   assert.match(game.result,/id="windowsQuickPracticeNotice"/);
+  assert.equal((await dispatch(server,'/windows-practice-history')).status,404);
   async function play(model_id,leverage,scenario_token){
-   const {status,result:j}=await dispatch(server,'/api/quick-practice',{
+   const {status,result:j,headers}=await dispatch(server,'/api/quick-practice',{
     amount:1000,model_id,leverage,...(scenario_token?{scenario_token}:{}),
    });
    assert.equal(status,200,JSON.stringify(j));
+   assert.equal(headers['X-CreatureLab-Practice-Archived'],undefined);
    assert.equal(j.steps,12);
    assert.equal(j.daily_synthetic_prices.length,13);
    assert.equal(j.daily_balances.length,13);
@@ -140,13 +142,83 @@ async function dispatch(server,path,payload){
  })};
  req.socket={remoteAddress:'127.0.0.1'};
  server.address=()=>({port:18891});
- let status,result;
+ let status,result,headers;
  await server.listeners('request')[0](req,{
-  writeHead(code){status=code;},
-  end(data){result=path==='/game'?data.toString():JSON.parse(data.toString());},
+  writeHead(code,values){status=code;headers=values;},
+  end(data){result=headers['Content-Type']?.startsWith('text/html')?data.toString():JSON.parse(data.toString());},
  });
- return {status,result};
+ return {status,result,headers};
 }
+
+test('Windows practice waits for explicit archive acknowledgment and checks its history route',async()=>{
+ const path='/api/quick-practice',historyPath='/windows-practice-history';
+ const header='X-CreatureLab-Practice-Archived';
+ const payload={model_id:'self',amount:1000,scenario_token:'v1_0123456789abcdef'};
+ const options={companionStore:{read:async()=>({revision:0,created:false,companion:null})}};
+ const baseline=await dispatch(createWindowsPreviewServer(options),path,payload);
+ assert.equal(baseline.status,200);
+ assert.equal(baseline.result.persisted,false);
+ assert.equal(baseline.headers[header],undefined);
+ assert.throws(()=>createWindowsPreviewServer({...options,quickPracticeHistory:{archive:()=>true}}),
+  /requires both archive and renderHistory/);
+
+ const started=Promise.withResolvers(),ack=Promise.withResolvers();
+ let archivedTrial,archiveCalls=0,visible=false;
+ const server=createWindowsPreviewServer({...options,quickPracticeHistory:{
+  async archive(trial) {
+   archiveCalls++;
+   archivedTrial=trial;
+   started.resolve();
+   const result=await ack.promise;
+   visible=true;
+   trial.daily_balances[0]=0;
+   return result;
+  },
+  renderHistory:()=>visible ? '<!doctype html><title>Synthetic practice history</title>' : '',
+ }});
+ let responded=false;
+ const pending=dispatch(server,path,payload).then(out=>{responded=true;return out;});
+ await started.promise;
+ assert.deepEqual(archivedTrial,baseline.result);
+ assert.equal(responded,false);
+ assert.equal((await dispatch(server,historyPath)).status,503);
+ assert.equal(responded,false);
+ ack.resolve(true);
+ const out=await pending;
+ assert.equal(out.headers[header],'1');
+ assert.deepEqual(out.result,baseline.result);
+ assert.equal(out.status,200);
+ assert.equal(archivedTrial.daily_balances[0],0);
+ const history=await dispatch(server,historyPath);
+ assert.equal(history.status,200);
+ assert.match(history.result,/Synthetic practice history/);
+ assert.equal(history.headers[header],undefined);
+ const invalid=await dispatch(server,path,{...payload,amount:0});
+ assert.equal(invalid.status,400);
+ assert.equal(invalid.headers[header],undefined);
+ assert.equal(archiveCalls,1);
+});
+
+test('Windows practice returns 503 without a marker when archive or history cannot be confirmed',async()=>{
+ const payload={model_id:'self',amount:1000,scenario_token:'v1_0123456789abcdef'};
+ const fail=async()=>{throw Error('Synthetic history unavailable');};
+ const renderHistory=()=> '<!doctype html><title>Synthetic practice history</title>';
+ for(const adapter of [
+  {archive:()=>false,renderHistory},
+  {archive:()=>undefined,renderHistory},
+  {archive:()=> '1',renderHistory},
+  {archive:fail,renderHistory},
+  {archive:()=>true,renderHistory:fail},
+  {archive:()=>true,renderHistory:()=>''},
+ ]) {
+  const server=createWindowsPreviewServer({quickPracticeHistory:adapter,
+   companionStore:{read:async()=>({revision:0,created:false,companion:null})}});
+  const out=await dispatch(server,'/api/quick-practice',payload);
+  assert.equal(out.status,503);
+  assert.deepEqual(out.result,{error:'練習履歴の保存・表示を確認できません'});
+  assert.equal(out.headers['X-CreatureLab-Practice-Archived'],undefined);
+ }
+});
 
 test('Windows advanced synthetic dependencies must be provided as a pair',()=>{
  assert.throws(()=>createGameServer({advancedSynthetic:{snapshot:createWindowsAdvancedSnapshot}}),

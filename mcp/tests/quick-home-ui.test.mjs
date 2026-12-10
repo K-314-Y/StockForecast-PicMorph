@@ -91,7 +91,10 @@ async function mount(models=[],chatgpt=false) {
     assert.equal(path,'/api/quick-practice');
     assert.equal(options.method,'POST');
     const value=await state.practice(body);
-    return {ok:!value.error,json:async()=>value};
+    const headers=new Headers();
+    if(state.practiceArchiveHeader!==undefined)
+      headers.set('X-CreatureLab-Practice-Archived',state.practiceArchiveHeader);
+    return {ok:!value.error,json:async()=>value,headers};
   };
   const storage={
     getItem:()=>null,
@@ -450,6 +453,7 @@ test('successful practice shows next actions and retry keeps the amount and mode
   assert.doesNotMatch(result,/現金待機|投資：/);
   assert.match(result,/実際の注文は行いません/);
   assert.match(result,/結果は保存されず/);
+  assert.equal(get('quickResult').children.some(node=>node.tagName==='A'),false);
   assert.deepEqual(calls.at(-1).body,{model_id:'demo',amount:1234,leverage:1});
   await fire('quickAgain');
   assert.equal(get('quickNext').hidden,true);
@@ -461,6 +465,56 @@ test('successful practice shows next actions and retry keeps the amount and mode
   assert.equal(document.activeElement,get('quickAmount'));
   await fire('quickRun');
   assert.equal(calls.filter(call=>call.path==='/api/quick-practice').length,1);
+});
+
+test('practice archive acknowledgment shows a same-tab history link at immediate or delayed reveal',async()=>{
+  for(const delayed of [false,true]) {
+    const {get,fire,state}=await mount();
+    state.practiceArchiveHeader='1';
+    await fire('quickForm','submit');
+    get('quickPreOptIn').checked=delayed;
+    await fire('quickRun');
+    const panel=get('quickResult');
+    if(delayed) {
+      assert.equal(panel.hidden,true);
+      assert.equal(panel.children.length,0);
+      await fire('quickPreSkip');
+    }
+    assert.equal(panel.hidden,false);
+    assert.ok(panel.children.some(node=>node.textContent.endsWith(
+      '試算結果は練習履歴に保存されました。実際の株価・所持コイン・XPには影響しません。')));
+    assert.ok(panel.children.every(node=>!node.textContent.includes('結果は保存されず')));
+    const link=panel.children.find(node=>node.tagName==='A');
+    assert.equal(link.textContent,'練習履歴を見る');
+    assert.equal(link.getAttribute('href'),'/windows-practice-history');
+    assert.equal(link.getAttribute('target'),null);
+
+    delete state.practiceArchiveHeader;
+    await fire('quickForm','submit');
+    await fire('quickRun');
+    if(delayed)await fire('quickPreSkip');
+    assert.ok(panel.children.some(node=>node.textContent.includes('結果は保存されず')));
+    assert.ok(panel.children.every(node=>node.tagName!=='A'));
+  }
+});
+
+test('practice history link requires an exact acknowledgment on a successful response',async()=>{
+  const {get,fire,state}=await mount();
+  state.practiceArchiveHeader='true';
+  await fire('quickForm','submit');
+  await fire('quickRun');
+  const panel=get('quickResult');
+  assert.equal(panel.hidden,false);
+  assert.ok(panel.children.some(node=>node.textContent.includes('結果は保存されず')));
+  assert.ok(panel.children.every(node=>node.tagName!=='A'));
+
+  state.practiceArchiveHeader='1';
+  state.practice=async()=>({error:'synthetic failure'});
+  await fire('quickForm','submit');
+  await fire('quickRun');
+  assert.equal(panel.hidden,true);
+  assert.equal(panel.children.length,0);
+  assert.match(get('quickStatus').textContent,/synthetic failure/);
 });
 
 test('growth bridge after practice only opens, scrolls and focuses the existing start button',async()=>{

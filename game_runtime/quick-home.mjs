@@ -2,6 +2,7 @@
 const element = id => document.getElementById(id);
 const BALANCE = 10000;
 const money = value => Number(value).toLocaleString('ja-JP',{maximumFractionDigits:2});
+const archivedPracticeResults = new WeakSet();
 let practiceEpoch = 0;
 let preReveal = null;
 let lastScenarioToken = null;
@@ -786,6 +787,8 @@ async function request(url,body) {
   }:undefined);
   const value=await response.json();
   if(!response.ok)throw Error(value?.error||'サーバーの処理に失敗しました');
+  if(url==='/api/quick-practice' && body && value && typeof value==='object' &&
+     response.headers?.get('X-CreatureLab-Practice-Archived')==='1')archivedPracticeResults.add(value);
   return value;
 }
 async function loadModels() {
@@ -915,10 +918,13 @@ function revealResult(value,ordered) {
     ' C。練習の終了時残高：'+money(value.final_balance)+
     ' C（試算に使わないコインを含む）。';
   const footnote=document.createElement('p');
+  const archived=archivedPracticeResults.has(value);
   footnote.textContent='統計的に架空の価格です。現実的な市場再現やバックテストではありません。試算した資金の最大下落率 '+money(value.max_drawdown_pct)+
     '%。'+(value.liquidated_at_step===null ? '' :
       '第'+value.liquidated_at_step+'日で資金が尽き、以降は強制終了。')+
-    '強制終了は日足終値だけの近似です。実際の注文は行いません。結果は保存されず、実際の株価・所持コイン・XPには影響しません。';
+    '強制終了は日足終値だけの近似です。実際の注文は行いません。'+(archived ?
+      '試算結果は練習履歴に保存されました。実際の株価・所持コイン・XPには影響しません。' :
+      '結果は保存されず、実際の株価・所持コイン・XPには影響しません。');
   footnote.className='simple-hint';
   const scenario=document.createElement('p');
   scenario.className='simple-risk';
@@ -931,6 +937,12 @@ function revealResult(value,ordered) {
       (value.accessory_analysis.weights_changed?'。分析の重みを変更しました。':'。分析の重みは同じでした。')+
       ' 今回の架空練習だけに適用し、学習は行いません。' : '通常の分析で練習しました。';
   panel.append(analysis);
+  if(archived) {
+    const history=document.createElement('a');
+    history.setAttribute('href','/windows-practice-history');
+    history.textContent='練習履歴を見る';
+    panel.append(history);
+  }
   replayHighlights=findReplayHighlights(value.daily_balances,value.liquidated_at_step);
   for(const [index,[id,label]] of highlightButtons.entries()) {
     const highlight=replayHighlights[index];
