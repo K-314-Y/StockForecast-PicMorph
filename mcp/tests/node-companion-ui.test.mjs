@@ -257,11 +257,12 @@ test('creator screen has responsive CSS, labelled fields, text-only input render
   assert.match(html,/保存した設定だけ/);assert.doesNotMatch(script,/innerHTML|localStorage/);
 });
 
-test('advanced practice restores the ticket and result, then clears the tab after claim or discard',async()=>{
+test('advanced practice restores the ticket, result and review day, then clears the tab after claim or discard',async()=>{
   const data=new Map();
   const sessionStorage={getItem:key=>data.get(key)??null,
     setItem:(key,value)=>data.set(key,value),removeItem:key=>data.delete(key)};
   const token='a'.repeat(48);
+  const pendingKey='creature.advanced-practice.pending.v1';
   const snapshot={mode:'PRACTICE_SYNTHETIC_ONLY',final_coins:10100,profit_coins:100,max_drawdown_pct:0,
     decisions:Array.from({length:12},()=>({price:100,signals:{mine:'LONG'}})),equity_path:Array(13).fill(10100)};
   let predictions=0, xp=0, state='missing';
@@ -289,22 +290,43 @@ test('advanced practice restores the ticket and result, then clears the tab afte
   const reload=()=>mount({practiceApi,sessionStorage});
   let page=await reload();
   await page.fire('play');
-  assert.deepEqual([...data.values()],[token]);
+  assert.deepEqual([...data],[[pendingKey,token]]);
   assert.equal(xp,0);
+  page=await reload();
+  assert.match(page.get('dayCount').textContent,/^1 \/ 12/);
+  await page.get('days').children[3].fire();
+  assert.deepEqual([...data],[[pendingKey,`${token}:3`]]);
   page=await reload();
   assert.equal(page.get('advancedEntry').open,true);
   assert.equal(page.get('result').hidden,false);
+  assert.match(page.get('dayCount').textContent,/^4 \/ 12/);
+  assert.equal(page.get('days').children[3].attributes['aria-pressed'],'true');
   assert.match(page.get('final').textContent,/10,100/);
   assert.equal(page.get('play').disabled,true);
   assert.equal(page.get('claim').disabled,false);
   assert.equal(predictions,1);
+  await page.fire('next');
+  assert.deepEqual([...data],[[pendingKey,`${token}:4`]]);
+  await page.get('days').children[11].fire();
+  page=await reload();
+  assert.match(page.get('dayCount').textContent,/^12 \/ 12/);
+  assert.equal(page.get('next').disabled,true);
+  for(const invalidDay of ['-1','12','1.5','3:4','03','']){
+    data.set(pendingKey,`${token}:${invalidDay}`);
+    page=await reload();
+    assert.match(page.get('dayCount').textContent,/^1 \/ 12/);
+    assert.deepEqual([...data],[[pendingKey,token]]);
+  }
+  await page.get('days').children[3].fire();
   await page.fire('claim');
   assert.equal(xp,30);
+  await page.fire('next');
   assert.equal(data.size,0);
   await page.fire('claim');
   assert.equal(page.calls.filter(({path})=>path.endsWith('/complete')).length,1);
 
   await page.fire('play');
+  await page.fire('next');
   await page.fire('discard');
   assert.equal(page.get('cancelDiscard').hidden,false);
   await page.fire('cancelDiscard');
@@ -328,6 +350,7 @@ test('advanced practice restores the ticket and result, then clears the tab afte
 
   for(const outcome of ['expired','missing','used','discarded']){
     await page.fire('play');
+    await page.fire('next');
     state=outcome;
     page=await reload();
     assert.equal(data.size,0);
@@ -346,6 +369,8 @@ test('advanced practice reports unavailable tab storage while allowing an in-pag
     practiceApi:path=>path==='/api/practice'?{ok:true,json:async()=>snapshot}:undefined});
   assert.match(get('practiceStorage').textContent,/読み込めません/);
   await fire('play');
+  await fire('next');
+  assert.match(get('dayCount').textContent,/^2 \/ 12/);
   assert.match(get('practiceStorage').textContent,/保存できません/);
   assert.equal(get('claim').disabled,false);
   assert.equal(get('play').disabled,true);
