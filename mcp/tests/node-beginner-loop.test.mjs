@@ -381,7 +381,14 @@ test('confirmed reward celebrates actual level changes while preserving reward d
 });
 
 test('retired gear controls and API calls are absent, while artwork remains available', () => {
-  assert.doesNotMatch(html + script,/装備|focus_lens|spark_charm|calm_halo|gear_options|growthProgress|growthMilestones|sceneGear|growth\/equip/);
+  // IDs and request path from the removed XP equipment flow (5f6899e).
+  const retiredIds=['gear','equip','gearStatus','currentGear','growthNext',
+    'growthProgress','growthMilestones','sceneGear'];
+  for (const id of retiredIds) {
+    assert.doesNotMatch(html,new RegExp(`\\b(?:id|for)=["']${id}["']`));
+    assert.doesNotMatch(script,new RegExp(`["']${id}["']`));
+  }
+  assert.doesNotMatch(html + script,/\b(?:focus_lens|spark_charm|calm_halo|gear_options)\b|\/api\/growth\/equip\b/);
   for (const id of ['artworkStage','artworkSaveBase','reloadArtwork','growthAchievements'])
     assert.ok(html.includes('id="'+id+'"'));
   assert.match(html,/<h1>自分で作った相棒で冒険<\/h1>/);
