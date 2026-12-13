@@ -3,6 +3,8 @@
  * XP persistence. Python is a read-only model forecaster only.
  * No broker calls, V6 writes, public binding or client-supplied predictions.
  */
+import {createPreview, previewNav} from './v7/preview.mjs';
+import {isDeepStrictEqual} from 'node:util';
 import {createServer} from 'node:http';
 import {createChatGPTPlanDialogue, validateDialogueInput, validateDialogueResult} from './chatgpt-dialogue.mjs';
 import {randomBytes} from 'node:crypto';
@@ -146,12 +148,14 @@ function modelPlanFromSnapshot(source, trainedModel = null) {
   return {base_model: source.state.model, models};
 }
 
-export async function pythonPredict(models) {
+export const pythonPredict = models => runPythonBridge(BRIDGE, models);
+
+async function runPythonBridge(script, models) {
   // execFile never runs a shell; only model settings, not arbitrary code.
   // stdin is supplied through a spawned process rather than command args.
   const {spawn} = await import('node:child_process');
   return new Promise((resolveResult, rejectResult) => {
-    const child = spawn('python3', ['-B', BRIDGE],
+    const child = spawn('python3', ['-B', script],
       {cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe']});
     const timeout = setTimeout(() => child.kill('SIGKILL'), 5000);
     let stdout = '', stderr = '', capped = false;
@@ -169,7 +173,8 @@ export async function pythonPredict(models) {
       try {resolveResult(JSON.parse(stdout));}
       catch {rejectResult(failure('予測結果が不正です'));}
     });
-    child.stdin.end(JSON.stringify(models));
+    child.stdin.on('error', () => child.kill('SIGKILL'));
+    child.stdin.end(JSON.stringify(models)+'\n');
   });
 }
 
@@ -369,7 +374,8 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
                                   predict = pythonPredict, historicalPredict = pythonHistoricalPredict,
                                   quickPracticeSnapshot = null, quickPracticePredict = null,
                                   quickPracticeHistory = null,
-                                  advancedSynthetic = null,
+                                  advancedSynthetic = null, unifiedPreview = null,
+                                  characterModelStore = null, roomCommand = null,
                                   historicalBatchPredict = pythonMarketBatchPredict,
                                   adjustedSplitPredict = pythonAdjustedSplitPredict,
                                   companionStore = createCompanionStore(),
@@ -488,6 +494,32 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
     return item.expires <= Date.now() ? 'expired' : 'pending';
   }
 
+  async function readV7EffectiveActors(actors) {
+    if (!accessoryAnalysisStore || !equipmentStore || !independentPartReader) return actors;
+    async function readInputs() {
+      const [listing, saved, ...equipment] = await Promise.all([
+        independentPartReader.list(), accessoryAnalysisStore.read(),
+        ...actors.map(({id}) => equipmentStore.read(id)),
+      ]);
+      return {catalog:analysisCatalog(listing.parts), policy:analysisRecord(saved),
+        equipment:equipment.map((record, i) => equipmentRecord(record, actors[i].id))};
+    }
+    // Model writes and V7 pins share the profile queue. Equipment and policy
+    // writes use separate stores, so check both actors' revisions in a second
+    // pass, along with the catalog identities and hashes that have no revision.
+    const inputs = await readInputs();
+    if (!isDeepStrictEqual(inputs, await readInputs())) throw analysisChanged();
+    return actors.map((actor, i) => ({...actor, parameters:deriveAccessoryAnalysis(
+      actor.parameters, inputs.policy.policies, inputs.equipment[i].parts, inputs.catalog).candidate}));
+  }
+  const roomWorker = fileURLToPath(new URL('./v7/next_update.py',import.meta.url));
+  const preview = unifiedPreview && createPreview({
+    catalog: characterDemos, active: activeCharacterStore, store: characterModelStore, json, getBody,
+    effectiveActors: readV7EffectiveActors,
+    defaultModel: async () => applyCompanion(modelPlanFromSnapshot(await loadSnapshot(),null),
+      await companionStore.read()).models.mine,
+    command: input => (roomCommand ?? (data => runPythonBridge(roomWorker,data)))({...input,database:unifiedPreview}),
+  });
   const server = createServer(async (req, res) => {
     const port = server.address()?.port;
     if (!safeLocal(req, port)) return json(res, 403, {error: 'ローカルの同一画面からのみ利用できます'});
@@ -503,6 +535,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       return json(res, 400, {error: 'リクエストURLが不正です'});
     }
     const rawPath = req.url.split('?')[0];
+    if (preview && (path === '/v7' || path.startsWith('/v7/'))) return preview(req,res,path);
     if (req.method==='GET' && path==='/windows-practice-history' && renderHistory) {
       try {
         const html=await readQuickPracticeHistory();
@@ -979,7 +1012,9 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       const asset = PARTS_LAB.get(rawPath);
       if (req.method !== 'GET' || !asset) return json(res, 404, {error: '見つかりません'});
       try {
-        const bytes = await readFile(asset);
+        let bytes = await readFile(asset);
+        if (preview && rawPath === '/parts-lab/preview.html')
+          bytes = Buffer.from(bytes.toString().replace('<main>', '<main>'+previewNav(rawPath)));
         res.writeHead(200, {
           'Content-Type': rawPath.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/javascript; charset=utf-8',
           'Content-Length': bytes.length, 'Cache-Control': 'no-store',
@@ -1157,6 +1192,12 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
         console.error('Creature Lab static asset read failed', error);
         return json(res, 503, {error: 'ゲーム画面を読み込めません'});
       }
+      if (preview && !script) {
+        body=Buffer.from(body.toString()
+          .replace('<section class="panel front-character"',previewNav('/game')+'<section class="panel front-character"')
+          .replace('CREATURE LAB · NODE PRACTICE','Creature Lab · V7 · 架空相場')
+          .replace(/<a href="https?:\/\/[^"]+"[^>]*>([^<]*)<\/a>/g, '<span>$1</span>'));
+      }
       if (registeredRoom && !script) {
         body=Buffer.from(body.toString().replace('<select id="generatedAvatarSelect"',
           '<a id="registeredRoomLink" href="/v7">部屋で読みくらべる</a><select id="generatedAvatarSelect"'));
@@ -1199,7 +1240,8 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
         throw failure('JSONオブジェクトを指定してください', 400);
       }
       if (path === ACTIVE_CHARACTER_API) {
-        const record=await activeCharacterStore.save(payload,isRegisteredDemo);
+        const activate=()=>activeCharacterStore.save(payload,isRegisteredDemo);
+        const record=await (characterModelStore ? characterModelStore.exclusive(activate) : activate());
         return json(res,200,{...record,available:record.active_demo_id!==null});
       }
       if (path === '/api/companion') return json(res, 200, await companionStore.save(payload));
