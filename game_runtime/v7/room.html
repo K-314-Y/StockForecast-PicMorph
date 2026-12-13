@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Creature Lab | 相棒のおへや</title>
+<link rel="stylesheet" href="/v7/cards.css"><link rel="stylesheet" href="/v7/room.css">
+<link rel="preload" as="image" href="/v7/room-expressions/lavender-normal.png">
+<link rel="preload" as="image" href="/v7/room-expressions/lavender-cry.png">
+<link rel="preload" as="image" href="/v7/room-expressions/mint-normal.png">
+<link rel="preload" as="image" href="/v7/room-expressions/lavender-smile.png">
+<link rel="preload" as="image" href="/v7/room-expressions/mint-smile.png"></head>
+<body><header><div class="mast"><a class="brand" href="/game">Creature <b>Lab</b></a><span>架空相場の予測ゲーム</span></div></header>
+<main>
+<section tabindex="-1" class="room panel" id="room" aria-labelledby="room-title">
+<div class="section-head"><h1 id="room-title">相棒のおへや</h1><div class="wallet">家具コイン <strong id="balance">—</strong> 枚</div></div>
+<figure class="room-view">
+<svg id="room-stage" viewBox="0 0 640 450" role="img" aria-labelledby="room-stage-title" data-scene="meet" data-pose="smile">
+<title id="room-stage-title">登録キャラの部屋。デモでは、ミントとラベンダーが出会って笑顔になります。別の場面では、ミントが泣いているラベンダーに近づき、そばに座ります。</title>
+<defs>
+  <linearGradient id="room-wall" x2="0" y2="1" gradientUnits="objectBoundingBox">
+    <stop stop-color="#fff5dd"/><stop offset="1" stop-color="#f8e6cc"/>
+  </linearGradient>
+  <linearGradient id="room-floor" x2="0" y2="1" gradientUnits="objectBoundingBox">
+    <stop stop-color="#e1c1a0"/><stop offset="1" stop-color="#f6dfb9"/>
+  </linearGradient>
+  <linearGradient id="room-glass" x2="0" y2="1" gradientUnits="objectBoundingBox">
+    <stop stop-color="#c5e7db"/><stop offset="1" stop-color="#f4f3cb"/>
+  </linearGradient>
+  <radialGradient id="room-light" cx=".13" cy=".36" r=".72">
+    <stop stop-color="#fffbe4" stop-opacity=".8"/><stop offset="1" stop-color="#fffbe4" stop-opacity="0"/>
+  </radialGradient>
+</defs>
+<g aria-hidden="true">
+  <path fill="url(#room-wall)" d="M0 0H640V450H0Z"/>
+  <path fill="#e9f0d7" d="M401 36 640 0V216L401 151Z"/>
+  <path fill="#fffae9" d="M0 0H640L401 36Z"/>
+  <path fill="url(#room-floor)" d="M0 223 401 151 640 216V450H0Z"/>
+  <path fill="url(#room-light)" d="M0 0H640V450H0Z"/>
+  <g fill="none" stroke-linejoin="round">
+    <path stroke="#caab8c" stroke-opacity=".55" d="M0 0 401 36 640 0M401 36V151"/>
+    <path stroke="#d7b792" stroke-width="7" d="M0 223 401 151 640 216"/>
+    <path stroke="#f9efd9" stroke-width="2" d="M0 220 401 148 640 213"/>
+    <path stroke="#a77d57" stroke-opacity=".34" d="M96 206 0 268M159 195 0 345M216 184 16 450M268 175 145 450M316 166 268 450M361 158 382 450M401 151 496 450M436 161 619 450M479 172 640 337M533 187 640 269M0 298 48 299M108 328 201 324M236 408 274 401M519 292 568 301"/>
+  </g>
+  <g transform="translate(0 10) scale(1 .83)">
+  <path fill="#ddbd95" d="M36 57 145 71V195L36 219Z"/>
+  <path fill="url(#room-glass)" d="M43 65 137 77V188L43 208Z"/>
+  <path fill="#a7c9a0" opacity=".7" d="M43 174Q73 148 93 168T137 157V188L43 208Z"/>
+  <path fill="none" stroke="#fdf2d9" stroke-width="5" d="M91 70V198M43 133 137 135"/>
+  <path fill="#fff8e5" d="M23 46 63 52Q63 111 52 137Q59 174 48 226L18 231Q30 161 23 46ZM129 61 155 65Q155 128 169 194L141 202Q146 155 133 121Z"/>
+  <path fill="#c4b3a9" d="M24 134 52 132 53 141 24 144ZM135 124 157 125 159 132 136 133Z"/>
+  <path fill="#d9b58e" d="M39 211 141 189V198L39 222Z"/>
+  </g>
+  <path fill="#c8a980" d="M262 82 308 87V135L262 135Z"/>
+  <path fill="#fff8e6" d="M268 89 302 92V129H268Z"/>
+  <path fill="none" stroke="#859f74" stroke-width="2" d="M286 124V106M286 118l-8-5m8 1 8-4"/>
+  <circle cx="286" cy="104" r="5" fill="#c5aed5"/>
+  <path fill="#9b795b" opacity=".16" d="M459 185 528 201 558 190 501 171Z"/>
+  <path fill="#bd976f" d="M455 82 526 98V200L455 182Z"/>
+  <path fill="#dfbd94" d="M455 82 474 71 545 86 526 98Z"/>
+  <path fill="#ac865f" d="M526 98 545 86V189L526 200Z"/>
+  <path fill="#f4dfb8" d="M462 91 519 104V124L462 111ZM462 119 519 132V151L462 137ZM462 146 519 160V185L462 171Z"/>
+  <path fill="#a4ad8e" d="M468 95l7 1v17l-7-1zm28 6 8 2v17l-8-2zm-24 23 8 2v16l-8-2zm27 6 8 2v16l-8-2z"/>
+  <path fill="#bba2c7" d="M477 97l8 2v17l-8-2zm-12 25 5 1v16l-5-2zm17 4 8 2v16l-8-2z"/>
+  <path fill="#d4ba92" d="M462 111l57 13v4l-57-13zm0 26 57 14v5l-57-14zm0 34 57 14v6l-57-15z"/>
+  <path fill="#f8efda" d="M478 68 499 73 496 87 481 84Z"/>
+  <path fill="none" stroke="#86a77c" stroke-width="3" d="M489 76Q488 58 477 53M489 72Q494 55 505 54"/>
+  <g fill="#a7bd87"><ellipse cx="478" cy="55" rx="9" ry="4" transform="rotate(30 478 55)"/>
+    <ellipse cx="501" cy="57" rx="9" ry="4" transform="rotate(-35 501 57)"/>
+    <ellipse cx="490" cy="50" rx="4" ry="9" transform="rotate(-15 490 50)"/></g>
+  <ellipse cx="589" cy="265" rx="33" ry="9" fill="#9b795b" opacity=".18"/>
+  <path fill="#ae8867" d="M567 230h8l-7 33-7-1zm36 0 8 1 5 30-7 3zm-16 0h6l-1 22-6 1z"/>
+  <path fill="#c69e75" d="M557 225h64v7a32 11 0 0 1-64 0Z"/>
+  <ellipse cx="589" cy="225" rx="32" ry="11" fill="#e3c29b"/>
+  <path fill="#ffeed3" d="M577 205q12-5 24 0l-3 15q-9 5-18 0Z"/>
+  <path fill="none" stroke="#8ca775" stroke-width="2.5" d="M589 209v-21m0 18q-3-13-11-15m11 14q4-12 13-14"/>
+  <g fill="#baa3cb"><circle cx="589" cy="185" r="6"/><circle cx="576" cy="189" r="5"/><circle cx="602" cy="188" r="5"/></g>
+  <ellipse cx="321" cy="370" rx="181" ry="57" fill="#af8467" opacity=".16"/>
+  <ellipse cx="321" cy="366" rx="181" ry="55" fill="#fff3db"/>
+  <ellipse cx="321" cy="366" rx="169" ry="48" fill="none" stroke="#dfc69d" stroke-dasharray="1 3" stroke-width="2"/>
+</g>
+<image id="sofa" x="205" y="116" width="230" height="122" href="/v7/sofa_001.png" visibility="hidden"/>
+<g id="actors"></g>
+<g id="room-demo" aria-hidden="true">
+  <g id="demo-lavender" transform="translate(272 387)">
+    <ellipse rx="48" ry="6" fill="#9c7d64" opacity=".22"/>
+    <image x="-64" y="-121.142857" width="128" height="128" href="/v7/room-expressions/lavender-smile.png" data-expression="smile"/>
+  </g>
+  <g id="demo-mint" transform="translate(374 387)">
+    <ellipse rx="39" ry="5" fill="#9c7d64" opacity=".22"/>
+    <image x="-64" y="-121.142857" width="128" height="128" href="/v7/room-expressions/mint-smile.png" data-expression="smile"/>
+  </g>
+  <path class="room-smile-rays" fill="none" stroke="#b88532" stroke-linecap="round" stroke-width="3"
+    d="m428 280 8-10m-3 17 13-6m-11 13 11-1"/>
+</g>
+<g aria-hidden="true" class="room-foreground" transform="translate(0 30)">
+  <path fill="#b9936f" d="M591 393 603 390 599 420H588ZM627 391 638 388V420H627Z"/>
+  <path fill="#d1ab83" d="M567 390Q609 361 640 365V392Q600 410 567 398Z"/>
+  <path fill="#c7b7ce" d="M609 371Q623 361 640 364V390L625 402Q618 391 609 371Z"/>
+  <path fill="none" stroke="#7d9c72" stroke-width="4" stroke-linecap="round" d="M22 420Q25 385 54 363M32 420Q50 399 69 402M20 414Q14 391 0 382"/>
+  <g fill="#9db786"><ellipse cx="53" cy="363" rx="17" ry="8" transform="rotate(-35 53 363)"/>
+    <ellipse cx="25" cy="385" rx="15" ry="7" transform="rotate(43 25 385)"/>
+    <ellipse cx="65" cy="400" rx="16" ry="7" transform="rotate(-12 65 400)"/>
+    <ellipse cx="12" cy="401" rx="12" ry="6" transform="rotate(37 12 401)"/>
+    <ellipse cx="40" cy="387" rx="12" ry="6" transform="rotate(-25 40 387)"/>
+  </g>
+</g>
+</svg>
+<figcaption class="room-caption"><small>おへやデモ</small> <strong id="room-caption">会えてうれしいね</strong></figcaption>
+</figure></section>
+<section tabindex="-1" class="panel" id="companions"><h2>相棒</h2>
+<div class="pair"><div class="actor"><img id="portraitA" alt=""><label>現在の主役<select id="primary"></select></label><small><span id="sa"></span> · <span id="aa"></span></small></div>
+<div class="actor"><img id="portraitB" alt=""><label>現在の比較相手<select id="partner"></select></label><small><span id="sb"></span> · <span id="ab"></span></small></div></div>
+<nav class="links" aria-label="相棒の設定"><a href="/next-open-practice#ai-settings">作戦を変える</a><a href="/parts-lab/preview.html">装備</a></nav>
+<div class="room-tools"><a href="#furniture">家具を管理</a><button id="pause" type="button" aria-pressed="false">動きを一時停止</button></div></section>
+<section tabindex="-1" class="panel" id="strategy" aria-labelledby="strategy-title">
+<div class="section-head"><h2 id="strategy-title">作戦</h2><label>区間を選ぶ <select id="scene"></select></label></div>
+<div class="prediction-actions">
+<button class="primary" id="pin" disabled>予測を固定</button>
+<a href="#companions" class="review-link">相棒を変更</a>
+</div>
+<p id="fixed-pair" hidden>
+<strong>次の固定</strong>
+<span>主役 <b id="next-primary"></b></span>
+<span>比較 <b id="next-partner"></b></span>
+</p>
+<div id="prediction-pair" class="prediction-pair"></div>
+<div id="cards"></div>
+<p role="status" id="message"></p>
+<button class="primary" id="settle" hidden>区間を確定して精算</button>
+</section>
+<section tabindex="-1" class="panel" id="results"><h2>答え合わせ</h2><div id="review-content"><p>区間の予測を固定すると、結果を確認できます。</p></div></section>
+<section tabindex="-1" class="panel" id="furniture"><h2>家具</h2>
+<div class="item"><img id="sofa-preview" src="/v7/sofa_001.png" alt="">
+<div><select id="furniture-item" aria-label="家具を選ぶ" aria-describedby="inventory effect" disabled>
+<option value="sofa">ソファ</option><option value="monitor">速報モニター</option><option value="comparison_desk">比較台</option>
+</select><p id="inventory" role="status"></p><p id="effect">相棒が座って休めます。</p></div></div>
+<div class="actions"><button class="primary" id="buy" disabled>ソファを購入（10枚）</button><button id="place" disabled>配置する</button><button id="store" disabled>片付ける</button></div>
+<details><summary>家具コインの獲得条件</summary><p>固定した主役の区間損益がプラスなら4枚、それ以外の確定結果は2枚。各区間で一度だけ獲得できます。</p></details></section>
+</main><nav class="dock" aria-label="ゲーム内ナビゲーション"><a href="#room"><span aria-hidden="true">⌂</span>おへや</a><a href="#companions"><span aria-hidden="true">♧</span>相棒</a><a href="#strategy"><span aria-hidden="true">⚑</span>作戦</a><a href="#results"><span aria-hidden="true">✓</span>結果</a></nav>
+<script type="module" src="/v7/play.js"></script></body></html>

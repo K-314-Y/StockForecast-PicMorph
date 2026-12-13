@@ -1,0 +1,21 @@
+/* All paint/layout scoped to handoff candidate. Theme variables optional. */
+.cl-v12-comparison{box-sizing:border-box;background:#fffdf9;color:var(--text,#523b35);border:1px solid #dfcbb8;border-radius:var(--radius,22px);padding:10px;min-width:0;font-size:var(--font,16px);line-height:1.4}
+.cl-v12-comparison *{box-sizing:border-box;min-width:0}
+.cl-v12-comparison :is(h2,h3,p){margin:3px 0;overflow-wrap:anywhere}
+.cl-v12-comparison h2{font-size:1.2em}.cl-v12-comparison h3{font-size:1em}
+.cl-v12-choices{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}.cl-v12-choices button{flex:1}
+.cl-v12-comparison button{font:inherit;font-weight:700;min-height:44px;min-width:44px;padding:6px 12px;color:inherit;border:1px solid #d8c7b8;border-radius:12px;background:#fffdf9;cursor:pointer}
+.cl-v12-comparison button[aria-pressed=true],.cl-v12-toggle{background:var(--primary,#f5a9c3)!important}
+.cl-v12-comparison button:focus-visible{outline:2px solid #644737;outline-offset:2px}
+.cl-v12-reading{padding:4px 8px;margin:4px 0;border:1px solid #dfcbb8;border-radius:12px;--speech-fill:#e6f3ec}
+.cl-v12-reading:nth-of-type(even){--speech-fill:#fae9eb}
+.cl-v12-head{display:flex;align-items:center;flex-wrap:wrap;gap:3px 8px}
+.cl-v12-action{margin-inline-start:auto;background:#fff0c7;border-radius:999px;padding:3px 7px;font-size:.85em}
+.cl-v12-reason{font-size:max(13px,.9em)}
+.cl-v12-spoken{position:relative;width:fit-content;margin-inline-start:23px!important;max-width:calc(100% - 23px);padding-inline:7px;border-radius:9px;background:var(--speech-fill);color:#493830}
+.cl-v12-spoken::before{content:"";position:absolute;left:-5px;top:calc(50% - 3px);border-block:4px solid transparent;border-right:6px solid var(--speech-fill)}
+.cl-v12-face{position:absolute;left:-23px;top:50%;transform:translateY(-50%);width:17px;height:15px;border:1px solid #927563;border-radius:55% 55% 42% 42%;background:radial-gradient(circle at 30% 43%,#594135 1px,transparent 1.5px),radial-gradient(circle at 70% 43%,#594135 1px,transparent 1.5px),#fff0cf}
+.cl-v12-condition{font-size:.85em;background:#e5f2ec;border-radius:8px;padding:1px 6px}
+.cl-v12-result{border-top:1px solid #e6d6c9;margin-top:5px;padding-top:5px}
+.cl-v12-result p{font-size:max(13px,.85em)}
+.cl-v12-execution{color:#68554a}
