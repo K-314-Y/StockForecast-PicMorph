@@ -49,7 +49,7 @@ function growth(xp, revision) {
 
 async function mount({practiceError=false, deferredClaim=null, initialXp=0,
   claimXp=30, claimError=false, refreshError=false, deferredPractice=null,
-  practiceResponse=null, growthStore=null}={}) {
+  practiceResponse=null, growthStore=null, discardFailures=0}={}) {
   const nodes = new Map(), calls = [];
   let xp = initialXp, revision = 0, completed = false;
   let ticketAllocations = null;
@@ -88,6 +88,17 @@ async function mount({practiceError=false, deferredClaim=null, initialXp=0,
       if (earned) revision++;
       return {ok:true,json:async()=>({earned_xp:{mine:earned}, growth:growth(xp,revision)})};
     }
+    if (path === '/api/training/discard') {
+      assert.equal(options.method,'POST');
+      assert.deepEqual(body,{ticket:'a'.repeat(48)});
+      assert.ok(ticketAllocations,'discard requires a practice ticket');
+      if (discardFailures > 0) {
+        discardFailures--;
+        return {ok:false,status:503,json:async()=>({error:'辞退の保存に失敗'})};
+      }
+      ticketAllocations = null;
+      return {ok:true,json:async()=>({state:'discarded'})};
+    }
     throw Error('unexpected fetch: ' + path);
   };
   // Match the native select's initial selection in demo.html.
@@ -113,8 +124,32 @@ test('Node practice UI shows 12 days and requires deliberate reward disposal bef
   assert.equal(get('scene').dataset.mood,'cautious');
   await fire('discard');
   assert.equal(get('play').disabled,true,'first discard click cannot erase ticket');
+  assert.equal(calls.filter(item=>item.path==='/api/training/discard').length,0);
   await fire('discard');
   assert.equal(get('play').disabled,false,'explicit second click discards ticket');
+  assert.equal(calls.filter(item=>item.path==='/api/training/discard').length,1);
+  assert.equal(calls.filter(item=>item.path==='/api/training/complete').length,0);
+});
+
+test('failed reward discard keeps replay and selection locked until a confirmed retry', async () => {
+  const {get,fire,calls}=await mount({discardFailures:1});
+  await fire('play');
+  await fire('discard');
+  await fire('discard');
+  assert.match(get('reward').textContent,/辞退を確認できません.*辞退の保存に失敗/);
+  assert.equal(get('play').disabled,true);
+  assert.equal(get('adventureMode').disabled,true);
+  assert.equal(get('claim').disabled,false);
+  await fire('play');
+  assert.equal(calls.filter(item=>item.path==='/api/practice').length,1);
+  await fire('discard');
+  assert.equal(get('play').disabled,true);
+  assert.equal(calls.filter(item=>item.path==='/api/training/discard').length,1);
+  await fire('discard');
+  assert.equal(calls.filter(item=>item.path==='/api/training/discard').length,2);
+  assert.equal(get('play').disabled,false);
+  assert.equal(get('adventureMode').disabled,false);
+  assert.equal(get('claim').disabled,true);
   assert.equal(calls.filter(item=>item.path==='/api/training/complete').length,0);
 });
 
