@@ -553,6 +553,8 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
     return actors.map((actor, i) => ({...actor, parameters:deriveAccessoryAnalysis(
       actor.parameters, inputs.policy.policies, inputs.equipment[i].parts, inputs.catalog).candidate}));
   }
+  const equipmentEnabled=Boolean((process.platform==='linux' || windowsProfile) && equipmentStore && independentPartReader);
+  const quickAccessoryEnabled=Boolean(equipmentEnabled && accessoryAnalysisStore);
   const windowsSettingsOnly=windowsProfile && Boolean(characterModelStore);
   const nextOpenEnabled=(process.platform==='linux' && nextOpenPractice!==null) || windowsSettingsOnly;
   let nextOpenInFlight=0;
@@ -633,12 +635,16 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       }
     }
     if (ACCESSORY_ANALYSIS_ASSETS.has(rawPath) || ACCESSORY_ANALYSIS_ASSETS.has(path)) {
-      if (req.method!=='GET' || req.url!==path || process.platform!=='linux' || !accessoryAnalysisStore ||
+      if (req.method!=='GET' || req.url!==path || !quickAccessoryEnabled ||
           (req.headers.origin!==undefined && req.headers.origin!==`http://${req.headers.host}`)) {
         return json(res,404,{error:'分析実験を開けません'});
       }
       try {
-        const body=await readFile(ACCESSORY_ANALYSIS_ASSETS.get(path));
+        let body=await readFile(ACCESSORY_ANALYSIS_ASSETS.get(path));
+        if(windowsProfile && path==='/accessory-analysis.html') {
+          body=Buffer.from(body.toString().replace('</style>',
+            'section[aria-labelledby="historical-title"], section[aria-labelledby="batch-title"], section[aria-labelledby="adjusted-split-title"], section[aria-labelledby="registration-title"], section[aria-labelledby="synthetic-snapshot-title"] {display:none}\n</style>'));
+        }
         res.writeHead(200,{'Content-Type':path.endsWith('.html')?'text/html; charset=utf-8':path.endsWith('.json')?'application/json; charset=utf-8':'text/javascript; charset=utf-8',
           'Content-Length':body.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
           'X-Frame-Options':'DENY','Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer',
@@ -667,7 +673,8 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       const save=write && path===ACCESSORY_ANALYSIS_API;
       const info=req.method==='GET' && path===ACCESSORY_ANALYSIS_API;
       if ((!compare && !historical && !batchHistory && !adjustedSplit && !save && !info && !registration && !inspectRegistration) ||
-          req.url!==path || process.platform!=='linux' || (registration && !accessoryRegistrationStore) ||
+          req.url!==path || (process.platform!=='linux' && !(quickAccessoryEnabled && (info || save || compare))) ||
+          (registration && !accessoryRegistrationStore) ||
           (inspectRegistration && !accessoryEvaluationReadiness) ||
           (!registrationList && !inspectRegistration && (!accessoryAnalysisStore || !independentPartReader || !equipmentStore))) {
         return json(res,404,{error:'装飾品の分析実験を利用できません'});
@@ -831,8 +838,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
         return json(res,403,{error:'ローカルの同一画面からのみ利用できます'});
       }
       const id=/^\/api\/character-equipment\/v1\/(cp_[0-9a-f]{32})$/.exec(rawPath)?.[1];
-      if (!id || req.url!==path || (!save && req.method!=='GET') || process.platform!=='linux' ||
-          !equipmentStore || !independentPartReader) {
+      if (!id || req.url!==path || (!save && req.method!=='GET') || !equipmentEnabled) {
         return json(res,404,{error:'登録キャラの装備設定を利用できません'});
       }
       if (equipmentInFlight>=2) return json(res,429,{error:'装備設定を処理中です'});
@@ -1378,7 +1384,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       if (!script && chatgptClient !== null) {
         body = Buffer.from(body.toString('utf8').replace('data-chatgpt-session="disabled"', 'data-chatgpt-session="enabled"'));
       }
-      if (!script && process.platform !== 'linux') {
+      if (!script && process.platform !== 'linux' && !quickAccessoryEnabled) {
         body = Buffer.from(body.toString('utf8')
           .replace('<a href="/accessory-analysis.html">装備の分析ルールを設定する</a>', '装備の分析ルール設定はLinux専用のため、Windowsプレビューでは利用できません。')
           .replace('<a href="/accessory-analysis.html">装飾品の分析重みを比較する（実験）</a>', '装飾品の分析重み比較（実験）はLinux専用のため、Windowsプレビューでは利用できません。'));

@@ -83,13 +83,18 @@ async function readRecord(path) {
       if(!bytesRead) break;
       total+=bytesRead;
     }
+    const final=await handle.stat();
     const after=await lstat(path);
-    if(total!==info.size || !validFile(after) || !unchanged(info,after)) throw storeError();
+    if(!unchanged(info,final) || total!==info.size || !validFile(after) || !unchanged(info,after)) throw storeError();
     const record=JSON.parse(bytes.toString('utf8',0,total));
-    if(fields(record)!=='active_demo_id|revision|schema' || record.schema!==1 ||
-       !revision(record.revision) || record.revision===0 || !validId(record.active_demo_id)) throw storeError();
-    return {record,info};
+    return {record:checkedRecord(record),info};
   } finally {await handle.close();}
+}
+
+function checkedRecord(record) {
+  if(fields(record)!=='active_demo_id|revision|schema' || record.schema!==1 ||
+     !revision(record.revision) || record.revision===0 || !validId(record.active_demo_id)) throw storeError();
+  return record;
 }
 
 async function writeRecord(dir,path,record,previous) {
@@ -110,10 +115,16 @@ async function writeRecord(dir,path,record,previous) {
   }
 }
 
-export function createActiveCharacterStore({file=DEFAULT_FILE}={}) {
+export function createActiveCharacterStore({file=DEFAULT_FILE,profileRecords}={}) {
   file=resolve(file);
   async function read() {
-    try {return await inStoreDirectory(file,false,async(_dir,path)=>(await readRecord(path)).record);}
+    try {
+      if(profileRecords) {
+        const record=await profileRecords.read(basename(file),MAX_BYTES);
+        return record===null ? {...empty} : checkedRecord(record);
+      }
+      return await inStoreDirectory(file,false,async(_dir,path)=>(await readRecord(path)).record);
+    }
     catch {throw storeError();}
   }
   return {
@@ -132,10 +143,14 @@ export function createActiveCharacterStore({file=DEFAULT_FILE}={}) {
           throw fail('利用できる登録済みキャラが見つかりません',404);
         }
         try {
+          const next={schema:1,revision:expected_revision+1,active_demo_id};
+          if(profileRecords) {
+            await profileRecords.write(basename(file),next);
+            return next;
+          }
           return await inStoreDirectory(file,true,async(dir,path)=>{
             const {record,info}=await readRecord(path);
             if(record.revision!==expected_revision) throw stale();
-            const next={schema:1,revision:record.revision+1,active_demo_id};
             await writeRecord(dir,path,next,info);
             return next;
           });

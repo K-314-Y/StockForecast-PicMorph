@@ -58,7 +58,7 @@ export async function serveNextOpenAsset(res, path, characterModels = false, jou
   if(settingsOnly && path.endsWith('/style.css')) {
     body=Buffer.concat([body,Buffer.from(`
 .character-settings-only .section-heading,
-.character-settings-only progress, .character-settings-only #setup, .character-settings-only details,
+.character-settings-only progress, .character-settings-only #setup, .character-settings-only section details,
 .character-settings-only .controls, .character-settings-only [aria-labelledby="result-title"] {display:none}
 `)]);
   }
