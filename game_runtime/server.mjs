@@ -83,6 +83,7 @@ const ARTWORK_LAB_CSP = "default-src 'none'; script-src 'self'; style-src 'unsaf
 const PARTS_LAB = new Map([
   ['/parts-lab/preview.html', new URL('./parts-lab/preview.html', import.meta.url)],
   ['/parts-lab/preview.js', new URL('./parts-lab/preview.js', import.meta.url)],
+  ['/parts-lab/accessory-options.mjs', new URL('./parts-lab/accessory-options.mjs', import.meta.url)],
   ['/parts-lab/zip-import.mjs', new URL('./parts-lab/zip-import.mjs', import.meta.url)],
 ]);
 const PARTS_LAB_CSP = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; object-src 'none'; worker-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
@@ -376,7 +377,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
                                   lookStore = createLookStore(),
                                   artworkStore = createArtworkStore(),
                                   artworkExpressionStore = createArtworkExpressionStore(),
-                                  catalogRoot, activeCharacterStore = createActiveCharacterStore(),
+                                  catalogRoot, registeredRoom = false, windowsProfile = false, activeCharacterStore = createActiveCharacterStore(),
                                   independentPartReader = process.platform==='linux' ? createIndependentPartReader() : null,
                                   equipmentStore = process.platform==='linux' ? createCharacterEquipmentStore() : null,
                                   accessoryAnalysisStore = process.platform==='linux' ? createAccessoryAnalysisStore() : null,
@@ -404,7 +405,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
     if (typeof html!=='string' || !html.trim()) throw Error('History unavailable');
     return html;
   }
-  const characterDemos=createCharacterDemoCatalog(catalogRoot);
+  const characterDemos=createCharacterDemoCatalog(catalogRoot,{windowsProfile});
   const isRegisteredDemo=async id=>(await characterDemos.list()).some(item=>item.generated_id===id);
   let demoImagesInFlight=0;
   let independentPartBusy=false;
@@ -779,13 +780,16 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       });
       if (req.method!=='POST') return json(res,404,{error:'見つかりません'});
       if (userPngImporter===null) return json(res,501,{error:'PNGの登録はLinux側で行ってください'});
+      if(windowsProfile && req.headers.origin!==`http://${req.headers.host}`)
+        return json(res,403,{error:'ローカルの同一画面からのみ利用できます'});
       if (userPngImportBusy) return json(res,429,{error:'別のPNGを登録中です'});
       let payload;
-      try {payload=validateUserPngPayload(await getBody(req,3*1024*1024));}
+      try {payload=validateUserPngPayload(await getBody(req,(registeredRoom?15:3)*1024*1024));}
       catch(error) {
         const status=error?.status||400;
         return json(res,status,{error:status>=500?'PNGの入力を確認できません':error.message});
       }
+      if(!registeredRoom && Object.hasOwn(payload,'room'))return json(res,400,{error:'Room registration is unavailable'});
       userPngImportBusy=true;
       try {
         const saved=await userPngImporter(payload);
@@ -891,6 +895,16 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       res.setHeader('X-Content-Type-Options','nosniff');
       if (req.method==='GET' && rawPath===path) {
         if (rawPath===CHARACTER_DEMOS_API) return json(res,200,await characterDemos.list());
+        const roomRoute=/^\/api\/character-demos\/(cp_[0-9a-f]{32})\/room\/(catalog|original\.png|frame-[0-5]\.png)$/.exec(rawPath);
+        if(registeredRoom && roomRoute){
+          const [,id,file]=roomRoute;
+          const result=await characterDemos.room(id,file.replace(/\.png$/,''));
+          if(!result)return json(res,404,{error:'部屋の素材が見つかりません'});
+          if(file==='catalog')return json(res,200,result);
+          res.setHeader('X-Character-Id',id);
+          res.setHeader('X-Asset-SHA256',result.sha256);
+          return artworkImage(res,{mime:'image/png',bytes:result.bytes});
+        }
         const route=/^\/api\/character-demos\/(cp_[0-9a-f]{32})\/(body|ready|happy|cautious)\.png$/.exec(rawPath);
         if (route) {
           if (demoImagesInFlight>=2) {
@@ -1142,6 +1156,10 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       } catch (error) {
         console.error('Creature Lab static asset read failed', error);
         return json(res, 503, {error: 'ゲーム画面を読み込めません'});
+      }
+      if (registeredRoom && !script) {
+        body=Buffer.from(body.toString().replace('<select id="generatedAvatarSelect"',
+          '<a id="registeredRoomLink" href="/v7">部屋で読みくらべる</a><select id="generatedAvatarSelect"'));
       }
       if (!script && chatgptDialogue !== null) {
         body = Buffer.from(body.toString('utf8').replace('data-chatgpt-dialogue="disabled"', 'data-chatgpt-dialogue="enabled"'));
