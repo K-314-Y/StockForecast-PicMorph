@@ -94,6 +94,10 @@ const PARTS_LAB = new Map([
   ['/parts-lab/accessory-overlay.mjs', new URL('./parts-lab/accessory-overlay.mjs', import.meta.url)],
   ['/parts-lab/zip-import.mjs', new URL('./parts-lab/zip-import.mjs', import.meta.url)],
 ]);
+const V7_PARTS_LAB = new Map([
+  ['/parts-lab/preview.html', new URL('./parts-lab/v7-preview.html', import.meta.url)],
+  ['/parts-lab/preview.js', new URL('./parts-lab/v7-preview.js', import.meta.url)],
+]);
 const PARTS_LAB_CSP = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; object-src 'none'; worker-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const UPSTREAM = 'http://127.0.0.1:8765';
 const MAX_REQUEST = 2048;
@@ -1176,7 +1180,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       }finally{inFlight--;}
     }
     if (rawPath.startsWith('/parts-lab/') || path.startsWith('/parts-lab/')) {
-      const asset = PARTS_LAB.get(rawPath);
+      const asset = (preview && V7_PARTS_LAB.get(rawPath)) || PARTS_LAB.get(rawPath);
       if (req.method !== 'GET' || !asset) return json(res, 404, {error: '見つかりません'});
       try {
         let bytes = await readFile(asset);
