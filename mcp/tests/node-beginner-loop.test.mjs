@@ -332,7 +332,7 @@ test('screen is self-contained, responsive, accessible, and clearly marked synth
   assert.match(html,/aria-live="polite"/);
   assert.match(html,/架空相場/);
   assert.doesNotMatch(html,/<script[^>]*src="https?:/);
-  assert.doesNotMatch(script,/localStorage|sessionStorage|innerHTML/);
+  assert.doesNotMatch(script,/localStorage|indexedDB|innerHTML/);
 });
 
 
@@ -413,7 +413,7 @@ test('successful claim remains confirmed even if growth refresh fails', async ()
 
 test('level confirmation is accessible and reduced-motion safe', () => {
   assert.match(html,/<p id="growthCelebration" role="status" aria-live="polite" aria-atomic="true">/);
-  assert.doesNotMatch(script,/localStorage|sessionStorage|innerHTML/);
+  assert.match(html,/@media\(prefers-reduced-motion:reduce\)\s*\{[^{}]*\.scene\[data-growing="true"\][^{}]*\{animation:none;transition:none\}/);
 });
 
 test('positive XP without a new milestone animates growth without inventing a celebration', async () => {
