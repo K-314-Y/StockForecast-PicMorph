@@ -87,6 +87,7 @@ const ARTWORK_LAB = new Map([
 const ARTWORK_LAB_CSP = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'none'; object-src 'none'; worker-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 // Fixed routes, no user-controlled filenames or filesystem access.
 const PARTS_LAB = new Map([
+  ['/parts-lab/local-part-registration.mjs', new URL('./parts-lab/local-part-registration.mjs', import.meta.url)],
   ['/parts-lab/preview.html', new URL('./parts-lab/preview.html', import.meta.url)],
   ['/parts-lab/preview.js', new URL('./parts-lab/preview.js', import.meta.url)],
   ['/parts-lab/accessory-options.mjs', new URL('./parts-lab/accessory-options.mjs', import.meta.url)],
@@ -381,7 +382,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
                                   quickPracticeSnapshot = null, quickPracticePredict = null,
                                   quickPracticeHistory = null,
                                   advancedSynthetic = null, unifiedPreview = null,
-                                  nextOpenPractice = null, characterModelStore = null, roomCommand = null, importedCharacterStore = null,
+                                  registerLocalPart = null, nextOpenPractice = null, characterModelStore = null, roomCommand = null, importedCharacterStore = null,
                                   historicalBatchPredict = pythonMarketBatchPredict,
                                   adjustedSplitPredict = pythonAdjustedSplitPredict,
                                   companionStore = createCompanionStore(),
@@ -970,9 +971,13 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       if (req.headers.origin!==undefined && req.headers.origin!==`http://${req.headers.host}`) {
         return json(res,403,{error:'ローカルの同一画面からのみ利用できます'});
       }
+      const register=req.method==='POST' && rawPath===INDEPENDENT_PARTS_API+'/register';
       const imageId=/^\/api\/independent-parts\/(pt_[0-9a-f]{32})\/part\.png$/.exec(rawPath)?.[1];
-      if (req.method!=='GET' || req.url!==path || (!imageId && path!==INDEPENDENT_PARTS_API) ||
-          process.platform!=='linux' || !independentPartReader) {
+      if(register && req.headers.origin!==`http://${req.headers.host}`)
+        return json(res,403,{error:'ローカルの同一画面からのみ利用できます'});
+      if (req.url!==path || !(register ? registerLocalPart :
+          req.method==='GET' && (imageId || path===INDEPENDENT_PARTS_API)) ||
+          !(process.platform==='linux' || windowsProfile) || !independentPartReader) {
         return json(res,404,{error:'保存済みパーツ一覧を利用できません'});
       }
       // Same-origin script requests only. Navigation, image tags and preloads lack this header.
@@ -985,7 +990,14 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       const cancel=()=>controller.abort();
       res.once('close',cancel);
       try {
-        if (!imageId) {
+        if(register) {
+          const deadline=setTimeout(()=>req.destroy(),6000);
+          let input;
+          try {input=await getBody(req,710000);}
+          finally {clearTimeout(deadline);}
+          const part=await registerLocalPart(input,characterDemos,controller.signal);
+          if(!res.destroyed)return json(res,201,part);
+        } else if (!imageId) {
           const entries=await independentPartReader.list(controller.signal);
           if (!res.destroyed) return json(res,200,entries);
         } else {
@@ -995,8 +1007,9 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
           res.setHeader('X-Creature-Part-SHA256',part.sha256);
           return artworkImage(res,{mime:'image/png',bytes:part.bytes});
         }
-      } catch {
-        if (!res.destroyed) return json(res,503,{error:'保存済みパーツの整合性を確認できませんでした'});
+      } catch(error) {
+        const status=[400,404,413,415,422].includes(error?.status) ? error.status : 503;
+        if (!res.destroyed) return json(res,status,{error:status===503?'保存済みパーツの整合性を確認できませんでした':error.message});
       } finally {
         res.off('close',cancel);
         independentPartBusy=false;
@@ -1161,6 +1174,13 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
         let bytes = await readFile(asset);
         if (preview && rawPath === '/parts-lab/preview.html')
           bytes = Buffer.from(bytes.toString().replace('<main>', '<main>'+previewNav(rawPath)));
+        if (registerLocalPart && rawPath === '/parts-lab/preview.html') {
+          const registration=await readFile(new URL('./parts-lab/local-part-registration.html',import.meta.url),'utf8');
+          bytes=Buffer.from(bytes.toString()
+            .replace('<button id="loadSavedParts"',()=>registration+'<button id="loadSavedParts"')
+            .replace('</head>','<script type="module" src="/parts-lab/local-part-registration.mjs"></script></head>')
+            .replace('カタログへのパーツ登録は非公開MCPで行います。',''));
+        }
         res.writeHead(200, {
           'Content-Type': rawPath.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/javascript; charset=utf-8',
           'Content-Length': bytes.length, 'Cache-Control': 'no-store',

@@ -1,3 +1,4 @@
+import {createLocalPartCatalog} from '../game_runtime/local-profile-assets.mjs';
 import {createNextOpenPractice} from '../game_runtime/s115-practice.mjs';
 // Normal Linux V7 entry point. Profiles are isolated from other game saves.
 import {execFile, spawnSync} from 'node:child_process';
@@ -148,6 +149,7 @@ async function startLocalGame(testRoot) {
       await checkTree(directory);
     }
     const lab = await prepareLab(directory, fresh);
+    const catalog = createLocalPartCatalog(file('local_state'),'python3');
     const store = createGrowthStore({file: file('growth.json'), legacyFile: file('legacy-growth.json')});
     const companionStore = createCompanionStore({file: file('companion.json')});
     const activeCharacterStore = createActiveCharacterStore({file:file('active-character.json')});
@@ -173,7 +175,7 @@ async function startLocalGame(testRoot) {
       artworkStore: createArtworkStore({file: file('artwork.json')}),
       artworkExpressionStore: createArtworkExpressionStore({file: file('expressions.json')}),
       activeCharacterStore,
-      ...lab,
+      ...lab, registerLocalPart:catalog.register,
       appearanceCatalog: async () => ({drafts: []}),
       appearanceImage: unavailable,
       trainedVersions: async () => ({versions: []}),
