@@ -1,6 +1,5 @@
 """Fixed local storage and packaging for the private character parts tools."""
 import ctypes
-import fcntl
 import hashlib
 import io
 import json
@@ -256,6 +255,8 @@ def run(operation, payload):
         raise PartsError("Invalid generated character ID.")
     with directory(ROOT / "local_state", create=create) as state:
         with directory("character_parts", state, create=create) as root:
+            import fcntl
+
             # All helper processes share this lock, including distinct HTTP/stdio instances.
             try:
                 fcntl.flock(root, fcntl.LOCK_EX | fcntl.LOCK_NB)
