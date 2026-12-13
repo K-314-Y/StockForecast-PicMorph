@@ -40,6 +40,9 @@ import {createLocalCharacterCreator,validateRegistration} from './character-demo
 import {createUserPngImporter,validateUserPngPayload} from './user-png-import.mjs';
 import {readAppearanceCatalog, readAppearanceImage, isValidAppearanceId} from './appearance.mjs';
 
+const NEXT_OPEN_PAGE='/next-open-practice';
+const NEXT_OPEN_API='/api'+NEXT_OPEN_PAGE;
+const isNextOpenPath=path=>path===NEXT_OPEN_PAGE || path.startsWith(NEXT_OPEN_PAGE+'/') || path.startsWith(NEXT_OPEN_API+'/');
 const ACTIVE_CHARACTER_API='/api/active-character';
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const BRIDGE = fileURLToPath(new URL('./predict_bridge.py', import.meta.url));
@@ -378,7 +381,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
                                   quickPracticeSnapshot = null, quickPracticePredict = null,
                                   quickPracticeHistory = null,
                                   advancedSynthetic = null, unifiedPreview = null,
-                                  characterModelStore = null, roomCommand = null, importedCharacterStore = null,
+                                  nextOpenPractice = null, characterModelStore = null, roomCommand = null, importedCharacterStore = null,
                                   historicalBatchPredict = pythonMarketBatchPredict,
                                   adjustedSplitPredict = pythonAdjustedSplitPredict,
                                   companionStore = createCompanionStore(),
@@ -451,6 +454,40 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
     if(!derived.applied.length)throw failure('表示中の装備に使える保存済み分析設定がありません。装備と分析設定を確認してください',422);
     return derived;
   }
+  async function readNextOpenSelection(signal) {
+    const [snapshot,companion,active]=await Promise.all([loadSnapshot(),companionStore.read(),activeCharacterStore.read()]);
+    const id=active.active_demo_id;
+    const demo=id===null ? null : (await characterDemos.list()).find(item=>item.generated_id===id);
+    if(id!==null && !demo) throw failure('表示中の登録キャラを確認できません',422);
+    const character={id,name:demo?.name ?? companion.companion?.name ?? '私の相棒'};
+    const savedModel=characterModelStore && demo ? await characterModelStore.read(id) : null;
+    const baseline=savedModel?.parameters ?? demo?.initial_parameters ?? validateLabModel(applyCompanion(modelPlanFromSnapshot(snapshot,null),companion).models.mine);
+    let context=null, accessory=null, gear=null;
+    let accessory_error='装備の分析を使うには登録キャラを選んでください。';
+    if(demo && equipmentStore && independentPartReader && accessoryAnalysisStore) {
+      const [equipment,saved]=await Promise.all([equipmentStore.read(id,signal),accessoryAnalysisStore.read(signal)]);
+      gear=equipmentRecord(equipment,id);
+      context=validateAnalysisContext({character_id:id,active_revision:active.revision,
+        equipment_revision:gear.revision,expected_revision:analysisRecord(saved).revision});
+      try {
+        const analysis=await readPracticeAnalysis(context,baseline,signal);
+        accessory={model:validateLabModel(analysis.candidate),applied:analysis.applied};
+        accessory_error=null;
+      } catch(error) {
+        if(error.status!==422) throw error;
+        accessory_error=error.message;
+      }
+    } else if(demo) {
+      accessory_error='この環境では装備の分析を使えません。';
+    }
+    const revisions=labRevisions(snapshot,companion);
+    const [after,currentCompanion,currentActive]=await Promise.all([loadSnapshot(),companionStore.read(),activeCharacterStore.read()]);
+    if(!sameLabRevisions(revisions,labRevisions(after,currentCompanion)) ||
+       active.revision!==currentActive.revision || id!==currentActive.active_demo_id) throw analysisChanged();
+    return {character,baseline,accessory,accessory_error,gear,context,revisions,active_revision:active.revision,
+      ...(savedModel && {character_model:{...savedModel,active_revision:active.revision}})};
+  }
+
   async function readRegistrationContent(context,timestamp,signal) {
     const [snapshot,companion,fingerprints]=await Promise.all([loadSnapshot(),companionStore.read(),registrationFingerprints()]);
     const original=modelPlanFromSnapshot(snapshot,null);
@@ -515,6 +552,9 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
     return actors.map((actor, i) => ({...actor, parameters:deriveAccessoryAnalysis(
       actor.parameters, inputs.policy.policies, inputs.equipment[i].parts, inputs.catalog).candidate}));
   }
+  const windowsSettingsOnly=windowsProfile && Boolean(characterModelStore);
+  const nextOpenEnabled=(process.platform==='linux' && nextOpenPractice!==null) || windowsSettingsOnly;
+  let nextOpenInFlight=0;
   const roomWorker = fileURLToPath(new URL('./v7/next_update.py',import.meta.url));
   const preview = unifiedPreview && createPreview({
     catalog: characterDemos, active: activeCharacterStore, store: characterModelStore, json, getBody,
@@ -539,6 +579,47 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
     }
     const rawPath = req.url.split('?')[0];
     if (preview && (path === '/v7' || path.startsWith('/v7/'))) return preview(req,res,path);
+    if (nextOpenEnabled && (isNextOpenPath(rawPath) || isNextOpenPath(path))) {
+      if (req.url!==path) return json(res,404,{error:'翌朝の売買練習を開けません'});
+      if (nextOpenInFlight>=2) return json(res,429,{error:'翌朝の売買練習を処理中です'});
+      nextOpenInFlight++;
+      const controller=new AbortController();
+      const cancel=()=>controller.abort();
+      res.once('close',cancel);
+      try {
+        const {serveNextOpenAsset,nextOpenSetupView}=await import('./s115-practice.mjs');
+        const readSelection=()=>readNextOpenSelection(controller.signal);
+        if (req.method==='GET') {
+          if (!windowsSettingsOnly && characterModelStore && path===NEXT_OPEN_API+'/comparison') return json(res,200,await nextOpenPractice.comparison());
+          if (path===NEXT_OPEN_API+'/status') return json(res,200,windowsSettingsOnly ? {run:null} : await nextOpenPractice.status());
+          if (path===NEXT_OPEN_API+'/setup') return json(res,200,nextOpenSetupView(await readSelection()));
+          if (await serveNextOpenAsset(res,path,Boolean(characterModelStore), Boolean(preview && !windowsSettingsOnly), preview ? previewNav(NEXT_OPEN_PAGE) : '',windowsSettingsOnly)) return;
+        }
+        const saveModel=characterModelStore && path===NEXT_OPEN_API+'/character-model';
+        if (req.method==='POST' && (saveModel || (!windowsSettingsOnly && [NEXT_OPEN_API+'/start',NEXT_OPEN_API+'/step'].includes(path)))) {
+          if (req.headers.origin!==`http://${req.headers.host}`) throw failure('ローカルの同一画面からのみ利用できます',403);
+          const deadline=setTimeout(()=>req.destroy(),6000);
+          let payload;
+          try {payload=await getBody(req,saveModel ? 4096 : 256);}
+          finally {clearTimeout(deadline);}
+          if (saveModel) return json(res,200,await characterModelStore.exclusive(async()=>
+            characterModelStore.save(payload,await activeCharacterStore.read(),isRegisteredDemo)));
+          if (path===NEXT_OPEN_API+'/start') {
+            const start=()=>nextOpenPractice.start(payload,readSelection);
+            return json(res,201,await (characterModelStore ? characterModelStore.exclusive(start) : start()));
+          }
+          return json(res,200,await nextOpenPractice.step(payload));
+        }
+        return json(res,404,{error:'翌朝の売買練習を開けません'});
+      } catch(error) {
+        if (!error.status) console.error('Next-open practice failed', error);
+        if (!res.destroyed) return json(res,error.status ?? 503,{error:error.status ? error.message : '翌朝の売買練習を処理できません'});
+      } finally {
+        res.off('close',cancel);
+        nextOpenInFlight--;
+      }
+      return;
+    }
     if (req.method==='GET' && path==='/windows-practice-history' && renderHistory) {
       try {
         const html=await readQuickPracticeHistory();
@@ -1257,9 +1338,13 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
         console.error('Creature Lab static asset read failed', error);
         return json(res, 503, {error: 'ゲーム画面を読み込めません'});
       }
+      if (preview && path === '/quick-home.mjs')
+        body=Buffer.concat([body,await readFile(new URL('./s121-home.js',import.meta.url))]);
       if (preview && !script) {
+        const {journeyNav,journeyStyle}=await import('./s121-guide.mjs');
         body=Buffer.from(body.toString()
-          .replace('<section class="panel front-character"',previewNav('/game')+'<section class="panel front-character"')
+          .replace('<section class="panel front-character"',previewNav('/game')+journeyNav(false,windowsSettingsOnly)+'<section class="panel front-character"')
+          .replace('</style>',journeyStyle+'</style>')
           .replace('CREATURE LAB · NODE PRACTICE','Creature Lab · V7 · 架空相場')
           .replace(/<a href="https?:\/\/[^"]+"[^>]*>([^<]*)<\/a>/g, '<span>$1</span>'));
       }

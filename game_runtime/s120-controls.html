@@ -1,0 +1,70 @@
+<fieldset id="model-editor" class="panel strategy-card" hidden>
+  <legend class="visually-hidden">キャラ専用の基本AI</legend>
+  <div class="strategy-character">
+    <div class="strategy-portrait">
+      <canvas id="strategy-art" width="192" height="208" aria-hidden="true" hidden></canvas>
+      <span id="strategy-art-status" hidden>画像なし</span>
+    </div>
+    <div>
+      <h2 id="strategy-name"></h2>
+      <div id="character-setting">
+        <details>
+          <summary>キャラ情報</summary>
+          <p id="strategy-id"></p>
+        </details>
+      </div>
+    </div>
+  </div>
+  <dl class="strategy-versions">
+    <div><dt id="strategy-saved-label">適用中</dt><dd id="strategy-saved"></dd></div>
+    <div><dt>変更案</dt><dd id="strategy-draft">変更なし</dd></div>
+  </dl>
+  <div class="strategy-actions">
+    <button type="button" id="save-model">保存して適用</button>
+    <button class="secondary" type="button" id="reload-model">設定を読み直す</button>
+  </div>
+  <p id="strategy-feedback" role="status"></p>
+  <p id="strategy-error" role="alert"></p>
+  <details id="strategy-parameters">
+    <summary>数値を変更</summary>
+    <div id="parameters"></div>
+  </details>
+</fieldset>
+<details open>
+  <summary>同じ架空相場の12日間成績</summary>
+  <button type="button" id="compare-runs">選択中のシナリオで完走記録を比較</button>
+  <div id="comparison" aria-live="polite"></div>
+</details>
+<template id="strategyScreenTemplate">
+  <div id="strategyPager" class="strategy-pager">
+    <button id="parameterPrev" type="button" aria-label="前の設定項目">‹</button>
+    <p id="parameterPage" role="status"></p>
+    <button id="parameterNext" type="button" aria-label="次の設定項目">›</button>
+  </div>
+  <div id="strategyStepper" class="strategy-stepper">
+    <button id="parameterDecrease" type="button" aria-label="設定値を減らす">−</button>
+    <button id="parameterIncrease" type="button" aria-label="設定値を増やす">＋</button>
+  </div>
+  <button id="openStrategyDetails" class="secondary" type="button" aria-haspopup="dialog">詳細</button>
+  <div class="strategy-extra">
+    <button id="openStrategyPractice" class="secondary" type="button" aria-haspopup="dialog">12日間の練習・結果</button>
+  </div>
+  <dialog id="strategyDetails" aria-labelledby="strategyDetailsTitle">
+    <div class="strategy-dialog-head">
+      <h2 id="strategyDetailsTitle">作戦の詳細</h2>
+      <button id="closeStrategyDetails" type="button" autofocus>閉じる</button>
+    </div>
+    <dl class="strategy-versions">
+      <div><dt id="strategyFullSavedLabel">適用中</dt><dd id="strategyFullSaved"></dd></div>
+      <div><dt>変更案</dt><dd id="strategyFullDraft"></dd></div>
+    </dl>
+    <p>分析の重みは合計100です。感度は50〜150です。</p>
+    <p id="strategyWeightTotal"></p>
+  </dialog>
+  <dialog id="strategyPractice" aria-labelledby="strategyPracticeTitle">
+    <div class="strategy-dialog-head">
+      <h2 id="strategyPracticeTitle">練習・結果</h2>
+      <button id="closeStrategyPractice" type="button" autofocus>閉じる</button>
+    </div>
+  </dialog>
+</template>

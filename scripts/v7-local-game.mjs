@@ -1,3 +1,4 @@
+import {createNextOpenPractice} from '../game_runtime/s115-practice.mjs';
 // Normal Linux V7 entry point. Profiles are isolated from other game saves.
 import {execFile, spawnSync} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -129,12 +130,13 @@ async function startLocalGame(testRoot) {
   const fresh = await newDirectory(directory);
   const lock = await lockProfile(directory);
   const file = name => join(directory, name);
-  let server, closing;
+  let practice, server, closing;
   async function shutdown() {
     try {
       if (server?.listening) {
         await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
       }
+      await practice?.close();
     } finally {
       await lock.close();
     }
@@ -157,7 +159,9 @@ async function startLocalGame(testRoot) {
     }
     const bridge = fileURLToPath(new URL('../game_runtime/v7/next_update.py',import.meta.url));
     await promisify(execFile)('python3',['-B',bridge,'--init',file('v7-room.sqlite')],{timeout:5000});
+    practice = await createNextOpenPractice({directory:file('next-open')});
     server = createGameServer({
+      nextOpenPractice:practice,
       unifiedPreview: file('v7-room.sqlite'),
       registeredRoom: true,
       characterModelStore: createCharacterModelStore(directory),
