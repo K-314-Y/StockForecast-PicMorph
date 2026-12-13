@@ -6,11 +6,16 @@ import {randomUUID} from 'node:crypto';
 
 export const COMPANION_FILE = fileURLToPath(new URL('../local_state/node_game/companion.json', import.meta.url));
 export const APPROACHES = Object.freeze(['trend', 'momentum', 'reversion', 'volatility']);
-const DEFAULT = Object.freeze({name:'私の相棒', hair_color:'#8882db', clothing_color:'#92e1d4', approach:'trend', risk_percent:35});
+export const DEFAULT_COMPANION = Object.freeze({name:'私の相棒', hair_color:'#8882db', clothing_color:'#92e1d4', approach:'trend', risk_percent:35});
 const queues = new Map();
 const fail = (message, status=400) => Object.assign(new Error(message), {status});
 const keys = value => Object.keys(value).sort().join('|');
 const fields = 'approach|clothing_color|hair_color|name|risk_percent';
+
+export function normalizeCompanionColor(value) {
+  if (typeof value !== 'string' || !/^#[a-f\d]{6}$/i.test(value)) throw fail('色は #rrggbb 形式です');
+  return value.toLowerCase();
+}
 
 export function validateCompanion(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || keys(value) !== fields) {
@@ -20,13 +25,12 @@ export function validateCompanion(value) {
       [...value.name].length > 16 || /[\u0000-\u001f\u007f-\u009f]/u.test(value.name)) {
     throw fail('名前は1〜16文字で指定してください（制御文字は使用不可）');
   }
-  for (const key of ['hair_color', 'clothing_color']) {
-    if (typeof value[key] !== 'string' || !/^#[a-f\d]{6}$/i.test(value[key])) throw fail('色は #rrggbb 形式です');
-  }
+  const hair_color = normalizeCompanionColor(value.hair_color);
+  const clothing_color = normalizeCompanionColor(value.clothing_color);
   if (!APPROACHES.includes(value.approach)) throw fail('予測方法が不正です');
   if (!Number.isInteger(value.risk_percent) || value.risk_percent < 5 ||
       value.risk_percent > 100 || value.risk_percent % 5 !== 0) throw fail('リスクは5〜100%を5刻みで指定してください');
-  return {...value, hair_color:value.hair_color.toLowerCase(), clothing_color:value.clothing_color.toLowerCase()};
+  return {...value, hair_color, clothing_color};
 }
 
 export function createCompanionStore({file=COMPANION_FILE}={}) {
@@ -40,7 +44,7 @@ export function createCompanionStore({file=COMPANION_FILE}={}) {
           !Number.isSafeInteger(record.revision) || record.revision < 1) throw Error('invalid record');
       return {revision:record.revision, created:true, companion:validateCompanion(record.companion)};
     } catch (error) {
-      if (error.code === 'ENOENT') return {revision:0, created:false, companion:{...DEFAULT}};
+      if (error.code === 'ENOENT') return {revision:0, created:false, companion:{...DEFAULT_COMPANION}};
       throw fail('相棒の保存情報を読み取れません',503);
     }
   }
@@ -57,8 +61,10 @@ export function createCompanionStore({file=COMPANION_FILE}={}) {
       await handle.sync();
       await handle.close(); handle = null;
       await rename(tmp, file);
-      const directory = await open(dir, 'r');
-      try {await directory.sync();} finally {await directory.close();}
+      if (process.platform !== 'win32') {
+        const directory = await open(dir, 'r');
+        try {await directory.sync();} finally {await directory.close();}
+      }
     } finally {
       if (handle) await handle.close();
       await unlink(tmp).catch(error => {if (error.code !== 'ENOENT') throw error;});
