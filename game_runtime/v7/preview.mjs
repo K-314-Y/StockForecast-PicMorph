@@ -49,10 +49,13 @@ export function createPreview({catalog, active, store, defaultModel, effectiveAc
       }
       if (path === '/v7/state' && req.method === 'GET')
         return json(res,200,await command({action:'state'}));
+      const action = path.slice('/v7/'.length);
+      const functionalFurniture = ['furniture_state','furniture_place','furniture_remove'].includes(action);
+      if (!functionalFurniture && !['inspect','read','settle','reveal','buy','place','store'].includes(action))
+        return json(res,404,{error:'画面が見つかりません'});
       if (req.method !== 'POST' || req.headers.origin !== 'http://'+req.headers.host)
         return json(res,403,{error:'ゲーム画面から操作してください'});
-      const action = path.slice('/v7/'.length);
-      if (['furniture_state','furniture_place','furniture_remove'].includes(action)) {
+      if (functionalFurniture) {
         if (req.url !== path) return json(res,400,{error:'無効なURLです'});
         const input = await getBody(req,512);
         const place = action === 'furniture_place';
@@ -63,8 +66,6 @@ export function createPreview({catalog, active, store, defaultModel, effectiveAc
         const result = await store.exclusive(()=>command(place ? {action,item:input.item} : {action}));
         return json(res,result.error ? 409 : 200,result);
       }
-      if (!['inspect','read','settle','reveal','buy','place','store'].includes(action))
-        return json(res,404,{error:'画面が見つかりません'});
       const input = await getBody(req,512);
       const interval=input?.interval;
       if (!/^v7-fixed-12-v1\/(0[1-9]|1[0-2])$/.test(interval) ||

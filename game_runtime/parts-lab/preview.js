@@ -3,7 +3,6 @@ import {accessoryIdentityInput,BUILTIN_ACCESSORIES,MAX_EQUIPPED_ACCESSORIES,
   normalizeAccessoryDefinition} from './accessory-options.mjs';
 import {checkOverlayHeader,hasOverlayAlpha,OVERLAY_MAX_SIDE,OVERLAY_POSITION,
   OVERLAY_SCALE,canvasPoint,layerOffsetLimit,overlayPosition,overlayRect,overlayValue} from './accessory-overlay.mjs';
-import {readRetryConditions} from './retry-conditions.mjs';
 
 const $ = id => document.getElementById(id);
 const canvas = $('previewCanvas');
@@ -1802,7 +1801,7 @@ function refreshEditPicker() {
   $('openVisualEdit').disabled=unavailable;
   $('duplicateCharacter').disabled=unavailable;
 }
-async function loadEditPicker(selected=$('editCharacter').value, autoOpen=false,conditions=null) {
+async function loadEditPicker(selected=$('editCharacter').value, autoOpen=false) {
   const pickerEpoch=++editPickerEpoch;
   const previewEpoch=epoch;
   loadingEditPicker=true;
@@ -1828,7 +1827,7 @@ async function loadEditPicker(selected=$('editCharacter').value, autoOpen=false,
   }
   // A draft started while the list was loading takes precedence.
   if(autoOpen && previewEpoch===epoch && $('editCharacter').value===selected)
-    await openSavedCharacter(autoOpen==='duplicate',conditions);
+    await openSavedCharacter(autoOpen==='duplicate');
 }
 async function editRequest(url,options={}) {
   const response=await fetch(url,{mode:'same-origin',cache:'no-store',credentials:'same-origin',...options});
@@ -1865,7 +1864,7 @@ function showSavedSettings(character) {
       ' ／ 髪色 '+appearance.colors.hair_color+' ／ 服色 '+appearance.colors.clothing_color;
   }else $('editTraits').textContent='登録時に指定した予測設定を使用します。';
 }
-async function loadSavedCharacter(id,myEpoch,{signal,duplicate=false,conditions=null}={}) {
+async function loadSavedCharacter(id,myEpoch,{signal,duplicate=false}={}) {
   const files={};
   const images={};
   const overlays=new Map();
@@ -1900,7 +1899,7 @@ async function loadSavedCharacter(id,myEpoch,{signal,duplicate=false,conditions=
     $('mood').value=Object.hasOwn(next.images,visual?.mood)?visual.mood:'ready';
     if(duplicate) {
       currentZipFiles=files;
-      duplicateDraft={sourceId:character.id,conditions,useEquipmentList:Array.isArray(analysis?.equipped)};
+      duplicateDraft={useEquipmentList:Array.isArray(analysis?.equipped)};
       // Creation in the shared accessory catalog writes immediately.
       $('zipAccessoryCreator').hidden=true;
       const suffix='別版';
@@ -1908,8 +1907,7 @@ async function loadSavedCharacter(id,myEpoch,{signal,duplicate=false,conditions=
       setRegistrationAppearance(name,{...character.appearance?.look,...character.appearance?.colors});
       $('zipRegisterStatus').textContent='名前や装備を確認して登録できます。';
       $('duplicateNotice').textContent='複製の下書きです。元のZIPは不要です。元のキャラは変更されません。登録ボタンを押すと別のAIとして保存します。'+
-        (conditions?' 登録後、複製元との比較で前回の架空相場・試算額・倍率を使えます。':'')+
-        (visual?'':' 保存済みの表情・位置・重ね絵の記録がないため、以前の見た目を再現できない場合があります。');
+          (visual?'':' 保存済みの表情・位置・重ね絵の記録がないため、以前の見た目を再現できない場合があります。');
       $('duplicateNotice').hidden=false;
     }else{
       visualEdit={character,portrait,edit_token,can_restore_previous};
@@ -1939,7 +1937,7 @@ async function loadSavedCharacter(id,myEpoch,{signal,duplicate=false,conditions=
     for(const {bitmap} of overlays.values())bitmap.close();
   }
 }
-async function openSavedCharacter(duplicate=false,conditions=null) {
+async function openSavedCharacter(duplicate=false) {
   if($(duplicate?'duplicateCharacter':'openVisualEdit').disabled)return;
   const id=$('editCharacter').value;
   const myEpoch=++epoch;
@@ -1955,7 +1953,7 @@ async function openSavedCharacter(duplicate=false,conditions=null) {
     status('保存済みの素材を読み込んでいます…');
   }
   try {
-    const loaded=await loadSavedCharacter(id,myEpoch,{signal:controller.signal,duplicate,conditions});
+    const loaded=await loadSavedCharacter(id,myEpoch,{signal:controller.signal,duplicate});
     if(myEpoch!==epoch || !loaded)return;
     $('editStatus').textContent=duplicate?'':loaded.hasVisual?
       '保存済みの表情・位置・重ね絵を復元しました。':
@@ -2072,7 +2070,7 @@ const duplicateIds=linkedParams.getAll('duplicate');
 const openLinkedEdit=duplicateIds.length===0 && editIds.length===1 && validZipCharacterId(editIds[0]);
 const openLinkedDuplicate=editIds.length===0 && duplicateIds.length===1 && validZipCharacterId(duplicateIds[0]);
 void loadEditPicker(openLinkedDuplicate?duplicateIds[0]:openLinkedEdit?editIds[0]:undefined,
-  openLinkedDuplicate?'duplicate':openLinkedEdit,openLinkedDuplicate?readRetryConditions(linkedParams):null);
+  openLinkedDuplicate?'duplicate':openLinkedEdit);
 
 $('registerZip').addEventListener('click',async()=>{
   if($('registerZip').disabled||busy||visualEdit||!currentZipFiles)return;

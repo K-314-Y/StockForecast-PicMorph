@@ -91,7 +91,6 @@ const PARTS_LAB = new Map([
   ['/parts-lab/preview.html', new URL('./parts-lab/preview.html', import.meta.url)],
   ['/parts-lab/preview.js', new URL('./parts-lab/preview.js', import.meta.url)],
   ['/parts-lab/accessory-options.mjs', new URL('./parts-lab/accessory-options.mjs', import.meta.url)],
-  ['/parts-lab/retry-conditions.mjs', new URL('./parts-lab/retry-conditions.mjs', import.meta.url)],
   ['/parts-lab/accessory-overlay.mjs', new URL('./parts-lab/accessory-overlay.mjs', import.meta.url)],
   ['/parts-lab/zip-import.mjs', new URL('./parts-lab/zip-import.mjs', import.meta.url)],
 ]);
@@ -582,6 +581,9 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
     }
     const rawPath = req.url.split('?')[0];
     if (preview && (path === '/v7' || path.startsWith('/v7/'))) return preview(req,res,path);
+    if (preview && (path === '/api/model-lab/historical' ||
+        ['/historical','/batch-history','/adjusted-split'].some(suffix => path === ACCESSORY_ANALYSIS_API+suffix)))
+      return json(res,404,{error:'見つかりません'});
     if (nextOpenEnabled && (isNextOpenPath(rawPath) || isNextOpenPath(path))) {
       if (req.url!==path) return json(res,404,{error:'翌朝の売買練習を開けません'});
       if (nextOpenInFlight>=2) return json(res,429,{error:'翌朝の売買練習を処理中です'});
@@ -641,7 +643,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       }
       try {
         let body=await readFile(ACCESSORY_ANALYSIS_ASSETS.get(path));
-        if(windowsProfile && path==='/accessory-analysis.html') {
+        if(preview && path==='/accessory-analysis.html') {
           body=Buffer.from(body.toString().replace('</style>',
             'section[aria-labelledby="historical-title"], section[aria-labelledby="batch-title"], section[aria-labelledby="adjusted-split-title"], section[aria-labelledby="registration-title"], section[aria-labelledby="synthetic-snapshot-title"] {display:none}\n</style>'));
         }
@@ -1370,7 +1372,9 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
         const {journeyNav,journeyStyle}=await import('./s121-guide.mjs');
         body=Buffer.from(body.toString()
           .replace('<section class="panel front-character"',previewNav('/game')+journeyNav(false,windowsSettingsOnly)+'<section class="panel front-character"')
-          .replace('</style>',journeyStyle+'</style>')
+          .replace('</style>',journeyStyle +
+            '#labMarketRun,#labMarketReplay,#labMarketResult {display:none}</style>')
+          .replace(/<p class="lab-hint">過去株価の取得元：[^<]*<\/p>/,'')
           .replace('CREATURE LAB · NODE PRACTICE','Creature Lab · V7 · 架空相場')
           .replace(/<a href="https?:\/\/[^"]+"[^>]*>([^<]*)<\/a>/g, '<span>$1</span>'));
       }

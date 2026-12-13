@@ -72,25 +72,5 @@ export function createCharacterModelStore(directory,{profileRecords}={}) {
       await rename(temp, path);
     } finally { await rm(temp, {force:true}); }
   }
-  const targetFile = join(directory, 'comparison-target.json');
-  async function readTarget() {
-    if(profileRecords) {
-      const target=await profileRecords.read(basename(targetFile),128);
-      if(target!==null && typeof target!=='string')throw Error('Invalid comparison preference');
-      return target ?? '';
-    }
-    let handle;
-    try {
-      handle = await open(targetFile, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      const stat = await handle.stat();
-      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 128) throw Error('Invalid comparison preference');
-      const target = JSON.parse(await handle.readFile('utf8'));
-      if (typeof target !== 'string') throw Error('Invalid comparison preference');
-      return target;
-    } catch (error) {
-      if (error.code === 'ENOENT') return '';
-      throw error;
-    } finally { await handle?.close(); }
-  }
-  return {exclusive, read, save, readTarget, saveTarget: id => writeRecord(targetFile,id)};
+  return {exclusive, read, save};
 }
