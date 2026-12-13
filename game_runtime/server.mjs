@@ -3,6 +3,7 @@
  * XP persistence. Python is a read-only model forecaster only.
  * No broker calls, V6 writes, public binding or client-supplied predictions.
  */
+import {IMPORTED_CHARACTER_ID, MAX_IMPORTED_REQUEST, MAX_IMPORTED_VISUAL_EDIT_REQUEST} from './imported-characters.mjs';
 import {createPreview, previewNav} from './v7/preview.mjs';
 import {isDeepStrictEqual} from 'node:util';
 import {createServer} from 'node:http';
@@ -86,6 +87,8 @@ const PARTS_LAB = new Map([
   ['/parts-lab/preview.html', new URL('./parts-lab/preview.html', import.meta.url)],
   ['/parts-lab/preview.js', new URL('./parts-lab/preview.js', import.meta.url)],
   ['/parts-lab/accessory-options.mjs', new URL('./parts-lab/accessory-options.mjs', import.meta.url)],
+  ['/parts-lab/retry-conditions.mjs', new URL('./parts-lab/retry-conditions.mjs', import.meta.url)],
+  ['/parts-lab/accessory-overlay.mjs', new URL('./parts-lab/accessory-overlay.mjs', import.meta.url)],
   ['/parts-lab/zip-import.mjs', new URL('./parts-lab/zip-import.mjs', import.meta.url)],
 ]);
 const PARTS_LAB_CSP = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; object-src 'none'; worker-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
@@ -375,7 +378,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
                                   quickPracticeSnapshot = null, quickPracticePredict = null,
                                   quickPracticeHistory = null,
                                   advancedSynthetic = null, unifiedPreview = null,
-                                  characterModelStore = null, roomCommand = null,
+                                  characterModelStore = null, roomCommand = null, importedCharacterStore = null,
                                   historicalBatchPredict = pythonMarketBatchPredict,
                                   adjustedSplitPredict = pythonAdjustedSplitPredict,
                                   companionStore = createCompanionStore(),
@@ -1007,6 +1010,68 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       } finally {
         inFlight--;
       }
+    }
+    if (importedCharacterStore && [rawPath,path].some(target=>target==='/api/imported-characters' ||
+        target.startsWith('/api/imported-characters/'))) {
+      if (path !== rawPath || (req.method === 'POST' &&
+          (req.url !== rawPath || req.headers.origin !== 'http://'+req.headers.host)))
+        return json(res,403,{error:'ローカルの同一画面からのみ利用できます'});
+      const accessoriesPath='/api/imported-characters/accessories';
+      if(rawPath===accessoriesPath && req.method==='GET') {
+        try {return json(res,200,await importedCharacterStore.listAccessories());}
+        catch {return json(res,503,{error:'アクセサリー一覧を読み込めません'});}
+      }
+      if (rawPath==='/api/imported-characters' && req.method==='GET') {
+        try {return json(res,200,await importedCharacterStore.list());}
+        catch {return json(res,503,{error:'ZIPキャラ一覧を読み込めません'});}
+      }
+      const prefix='/api/imported-characters/image/';
+      if (req.method==='GET' && rawPath.startsWith(prefix)) {
+        const id=rawPath.slice(prefix.length);
+        if (!IMPORTED_CHARACTER_ID.test(id))return json(res,404,{error:'画像が見つかりません'});
+        try{return artworkImage(res,await importedCharacterStore.image(id));}
+        catch(error){return json(res,error?.status===404?404:503,{error:'画像が見つかりません'});}
+      }
+      const editPrefix='/api/imported-characters/visual-edit/';
+      if(rawPath.startsWith(editPrefix)) {
+        const target=rawPath.slice(editPrefix.length);
+        const restore=target.endsWith('/restore');
+        const id=restore?target.slice(0,-'/restore'.length):target;
+        if(!IMPORTED_CHARACTER_ID.test(id)||(restore&&req.url!==rawPath))
+          return json(res,404,{error:'キャラが見つかりません'});
+        if(req.headers.origin && req.headers.origin!==`http://${req.headers.host}`)
+          return json(res,403,{error:'ローカルの同一画面からのみ利用できます'});
+        if(restore&&req.method!=='POST') {
+          res.setHeader('Allow','POST');
+          return json(res,405,{error:'POSTで送信してください'});
+        }
+        if(!['GET','POST'].includes(req.method))
+          return json(res,404,{error:'キャラが見つかりません'});
+        if(inFlight>=2)return json(res,429,{error:'処理が混雑しています'});
+        inFlight++;
+        try {
+          const result=req.method==='GET'?await importedCharacterStore.visualEdit(id):
+            restore?await importedCharacterStore.restorePortrait(id,await getBody(req,1024)):
+            await importedCharacterStore.updatePortrait(id,await getBody(req,MAX_IMPORTED_VISUAL_EDIT_REQUEST));
+          return json(res,200,result);
+        }catch(error){
+          const status=error?.status??503;
+          return json(res,status,{error:status>=500?'保存済みのキャラ画像を処理できません':error.message});
+        }finally{inFlight--;}
+      }
+      if(!['/api/imported-characters/register',accessoriesPath].includes(rawPath) || req.method!=='POST')
+        return json(res,404,{error:'見つかりません'});
+      if(inFlight>=2)return json(res,429,{error:'処理が混雑しています'});
+      inFlight++;
+      try {
+        if(rawPath===accessoriesPath)
+          return json(res,200,await importedCharacterStore.addAccessory(await getBody(req)));
+        const payload=await getBody(req,MAX_IMPORTED_REQUEST);
+        return json(res,201,await importedCharacterStore.register(payload));
+      }catch(error){
+        const status=error?.status??503;
+        return json(res,status,{error:status>=500?'ローカルの登録情報を保存できません':error.message});
+      }finally{inFlight--;}
     }
     if (rawPath.startsWith('/parts-lab/') || path.startsWith('/parts-lab/')) {
       const asset = PARTS_LAB.get(rawPath);
