@@ -52,8 +52,17 @@ def actual_direction(start: float, end: float) -> str:
     return "FLAT" if flat else "UP" if r > 0 else "DOWN"
 
 
+def forecast_decision(model, history, *, adjust=None):
+    probabilities = prediction(model, tuple(history))
+    if adjust is not None:
+        probabilities = adjust(probabilities)
+    direction = max(KEYS, key=probabilities.__getitem__)
+    long = probabilities["UP"] > .52 and probabilities["UP"] > probabilities["DOWN"] + .05
+    return probabilities, direction, "LONG" if long else "CASH"
+
+
 def _simulate(model: Model, future: tuple[float, ...], *,
-              price_history=SYNTHETIC_PRICES, scores=None) -> dict:
+              price_history=SYNTHETIC_PRICES, scores=None, adjust=None) -> dict:
     if not isinstance(model, Model):
         raise ValueError("キャラのモデルが不正です")
     # The caller supplies an independent observed prefix. Never concatenate the
@@ -74,12 +83,11 @@ def _simulate(model: Model, future: tuple[float, ...], *,
     trades = 0
     for step, observed_next in enumerate(future, 1):
         observed_now = history[-1]
-        pred = prediction(model, tuple(history))
-        predicted_class = max(KEYS, key=pred.__getitem__)
+        pred, predicted_class, signal = forecast_decision(model, history, adjust=adjust)
         direction = actual_direction(observed_now, observed_next)
 
         # Predict and choose an action BEFORE appending the next price.
-        want_long = pred["UP"] > .52 and pred["UP"] > pred["DOWN"] + .05
+        want_long = signal == "LONG"
         equity_before = cash + units * observed_now
         desired_value = equity_before * model.risk_fraction if want_long else 0.0
         held_value = units * observed_now

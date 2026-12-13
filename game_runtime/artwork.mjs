@@ -84,8 +84,10 @@ export function createArtworkStore({file=ARTWORK_FILE}={}) {
       await handle.sync();
       await handle.close();handle=null;
       await rename(tmp,file);
-      const folder=await open(dir,'r');
-      try {await folder.sync();} finally {await folder.close();}
+      if (process.platform !== 'win32') {
+        const folder=await open(dir,'r');
+        try {await folder.sync();} finally {await folder.close();}
+      }
     } finally {
       if(handle) await handle.close();
       await unlink(tmp).catch(error=>{if(error.code!=='ENOENT') throw error;});

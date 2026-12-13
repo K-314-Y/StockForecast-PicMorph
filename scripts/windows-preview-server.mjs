@@ -39,7 +39,16 @@ function isDirectEntry() {
   }
 }
 
-if (isDirectEntry()) {
+if (isDirectEntry() && process.platform==='win32' && process.argv.length > 2) {
+  const {startWindowsLocalProfile,windowsProfileOptions}=await import('./windows-local-profile.mjs');
+  const game=await startWindowsLocalProfile(windowsProfileOptions(process.argv.slice(2)));
+  const stop=()=>game.close().catch(()=>{process.exitCode=1;});
+  process.once('SIGINT',stop);
+  process.once('SIGTERM',stop);
+  console.log('Creature Lab Windows: '+game.origin+'/game');
+  console.log('Creature Lab V7 room: '+game.origin+'/v7');
+} else if (isDirectEntry()) {
+  if(process.argv.length!==2)throw Error('Usage: node scripts/windows-preview-server.mjs');
   const server=createWindowsPreviewServer();
   server.listen(8891,'127.0.0.1',()=>{
     process.stdout.write('Creature Lab Windows preview: http://127.0.0.1:8891/game\n');

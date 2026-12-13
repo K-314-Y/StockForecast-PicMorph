@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>翌朝の売買練習 | Creature Lab</title>
+  <link rel="icon" href="/assets/hatchpet-demo-idle.webp">
+  <link rel="stylesheet" href="/next-open-practice/style.css">
+  <script src="/next-open-practice/game.js" defer></script>
+</head>
+<body>
+  <main>
+    <header class="hero">
+      <div>
+        <a class="brand" href="/game">Creature Lab ゲームへ戻る</a>
+        <h1>翌朝の売買練習</h1>
+        <p>架空の相場を1日ずつ進め、予測から翌朝の売買、終値での評価までを観察します。</p>
+        <p>練習用の仮想コインで遊べます。ゲームの残高や経験値には反映されません。</p>
+      </div>
+      <img src="/assets/hatchpet-demo-idle.webp" alt="Creature Lab のハッチペット">
+    </header>
+
+    <div id="strategy-slot" class="strategy-slot"></div>
+
+    <section class="panel" aria-labelledby="practice-title">
+      <div class="section-heading">
+        <h2 id="practice-title">12日間の練習</h2>
+        <span id="progress-label">0 / 12 日</span>
+      </div>
+      <progress id="progress" max="12" value="0" aria-label="練習の進み具合"></progress>
+      <p id="selection" role="status">表示キャラとモデルを読み込み中です。</p>
+      <form id="setup">
+        <label><input id="accessory" type="checkbox" disabled> 保存済みの装備分析を使う</label>
+        <button class="secondary" id="refresh" type="button">設定を読み直す</button>
+        <p id="accessory-note" class="note" hidden></p>
+        <label for="scenario">シナリオ</label>
+        <select id="scenario">
+          <option value="normal">通常</option>
+          <option value="missing-close">6日目の終値が欠ける</option>
+        </select>
+        <button class="secondary" id="start" type="submit" disabled>練習を開始</button>
+      </form>
+      <dl id="model-pin" class="model" hidden>
+        <dt>この練習に固定したモデル</dt><dd id="pinned-model"></dd>
+        <dt>モデル情報</dt><dd><details><summary>SHA-256</summary><p id="model-id"></p></details></dd>
+      </dl>
+      <div class="controls">
+        <button id="next" type="button" disabled>次の1日を開く</button>
+        <p id="status" role="status">シナリオを選んで練習を開始してください。</p>
+      </div>
+      <p id="error" role="alert" hidden></p>
+    </section>
+
+    <section class="panel" aria-labelledby="result-title">
+      <div class="section-heading">
+        <h2 id="result-title">その日の結果</h2>
+        <time id="current-date">—</time>
+      </div>
+      <dl class="metrics">
+        <div><dt>予測</dt><dd id="prediction">—</dd></div>
+        <div><dt>寄付の売買</dt><dd id="action">—</dd></div>
+        <div><dt>現金</dt><dd id="cash">—</dd></div>
+        <div><dt>保有数量</dt><dd id="shares">—</dd></div>
+        <div><dt>終値時点の資産</dt><dd id="equity">—</dd></div>
+        <div><dt>損益</dt><dd id="profit">—</dd></div>
+        <div><dt>最大ドローダウン（終値のみ）</dt><dd id="drawdown">—</dd>
+          <dt class="reference-label">確定済みの終値による参考値</dt><dd id="reference">—</dd></div>
+      </dl>
+      <p id="mark-note" class="note" hidden></p>
+    </section>
+
+    <section id="history" class="panel" aria-labelledby="history-title" hidden>
+      <h2 id="history-title">日ごとの記録</h2>
+      <div class="table-scroll" tabindex="0" role="region" aria-labelledby="history-title">
+        <table>
+          <thead><tr><th scope="col">日付</th><th scope="col">予測</th><th scope="col">売買</th>
+            <th scope="col">始値</th><th scope="col">終値</th><th scope="col">現金</th>
+            <th scope="col">保有数量</th><th scope="col">終値時点の資産</th></tr></thead>
+          <tbody id="days"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

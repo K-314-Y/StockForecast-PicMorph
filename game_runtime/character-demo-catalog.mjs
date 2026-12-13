@@ -1,9 +1,11 @@
+import {readProfileFile,checkedProfileDirectory} from './local-profile-assets.mjs';
 /** Read-only view of the Linux MCP procedural character store. */
 import {constants} from 'node:fs';
 import {lstat,open,opendir} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-import {basename,dirname,resolve} from 'node:path';
+import {basename,dirname,join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {validateLabModel} from './model-lab.mjs';
 import {validateImageStructure} from './image-validation.mjs';
 
 export const CHARACTER_DEMOS_API='/api/character-demos';
@@ -39,7 +41,14 @@ function requireValid(ok) {
 
 // Linux procfs anchors all child paths to opened directories, even if a parent
 // name is replaced while requests are in flight. Each child open rejects links.
-const at=(directory,name)=>`/proc/self/fd/${directory.fd}/${name}`;
+const at=(directory,name)=>directory.path ? join(directory.path,name) : `/proc/self/fd/${directory.fd}/${name}`;
+async function withProfileDirectory(path,read) {
+  const before=await checkedProfileDirectory(path);
+  const result=await read({path});
+  const after=await checkedProfileDirectory(path);
+  requireValid(sameFile(before,after));
+  return result;
+}
 async function withDirectory(path,check,read) {
   const before=await lstat(path);
   requireValid(check(before));
@@ -58,6 +67,11 @@ async function withDirectory(path,check,read) {
 
 async function boundedFile(directory,name,max,expectedSize) {
   const path=at(directory,name);
+  if(directory.path) {
+    const bytes=await readProfileFile(path,max);
+    requireValid(expectedSize===undefined || bytes.length===expectedSize);
+    return bytes;
+  }
   const before=await lstat(path);
   requireValid(validFile(before,max) && (expectedSize===undefined || before.size===expectedSize));
   const file=await open(path,READ);
@@ -99,7 +113,8 @@ async function readEntry(folder,id) {
       typeof info.sha256==='string' && info.sha256.length===64 && /^[0-9a-f]+$/.test(info.sha256) &&
       info.width===1152 && info.height===208 && info.frames===6);
   }
-  return {metadata:{generated_id:id,name,engine:demo.engine,model:demo.model},files:manifest.files};
+  return {metadata:{generated_id:id,name,engine:demo.engine,model:demo.model,
+    ...(demo.initial_parameters && {initial_parameters:validateLabModel(demo.initial_parameters)})},files:manifest.files,room:manifest.room};
 }
 
 async function readPart(folder,files,part) {
@@ -122,14 +137,15 @@ async function verifyParts(folder,files,selected) {
   return image;
 }
 
-export function createCharacterDemoCatalog(catalogRoot=DEFAULT_ROOT) {
+export function createCharacterDemoCatalog(catalogRoot=DEFAULT_ROOT,{windowsProfile=false}={}) {
   const root=resolve(catalogRoot);
-  const withRoot=read=>withDirectory(dirname(root),info=>info.isDirectory() && info.uid===OWNER,parent=>
+  if(windowsProfile && (process.platform!=='win32' || root===resolve(DEFAULT_ROOT))) throw Error('Invalid Windows profile catalog');
+  const withRoot=windowsProfile ? read=>withProfileDirectory(dirname(root),()=>withProfileDirectory(root,read)) : read=>withDirectory(dirname(root),info=>info.isDirectory() && info.uid===OWNER,parent=>
     withDirectory(at(parent,basename(root)),validDirectory,read));
-  const withEntry=(directory,id,read)=>withDirectory(at(directory,id),validDirectory,read);
+  const withEntry=(directory,id,read)=>directory.path ? withProfileDirectory(at(directory,id),read) : withDirectory(at(directory,id),validDirectory,read);
   let pendingList;
 
-  async function readList() {
+  async function readList(strict=false) {
     try {
       return await withRoot(async directory=>{
         const demos=[];
@@ -147,22 +163,54 @@ export function createCharacterDemoCatalog(catalogRoot=DEFAULT_ROOT) {
               return item.metadata;
             });
             demos.push(metadata);
-          } catch {
+          } catch (error) {
+            if (strict && error.code && error.code!=='ENOENT') throw error;
             // An invalid or concurrently removed entry does not hide other demos.
           }
         }
         return demos.sort((a,b)=>a.name.localeCompare(b.name) ||
           a.generated_id.localeCompare(b.generated_id));
       });
-    } catch {
+    } catch (error) {
+      if (strict && error.code!=='ENOENT') throw error;
       return [];
     }
   }
 
   return {
+    listStrict: () => readList(true),
     list() {
       pendingList ??= readList().finally(()=>{pendingList=undefined;});
       return pendingList;
+    },
+    async room(id,slot) {
+      if(!isId(id))return null;
+      try {
+        return await withRoot(directory=>withEntry(directory,id,async folder=>{
+          const {metadata,room}=await readEntry(folder,id);
+          requireValid(metadata.engine===USER_ENGINE && room?.generated_id===id);
+          const motion=room.motion;
+          const hop=motion?.generated_id===id && motion.kind==='hop' &&
+            Array.isArray(motion.hashes) && motion.hashes.length===6 &&
+            motion.hashes.every(hash=>typeof hash==='string' && /^[a-f0-9]{64}$/.test(hash));
+          async function verified(asset,expected,limit){
+            const bytes=await boundedFile(folder,'room-'+asset+'.png',limit);
+            requireValid(createHash('sha256').update(bytes).digest('hex')===expected);
+            return {bytes,sha256:expected};
+          }
+          if(slot==='original')return verified(slot,room.sha256,5*1024*1024);
+          if(slot==='catalog'){
+            await verified('original',room.sha256,5*1024*1024);
+            if(hop)try{
+              for(const [i,hash] of motion.hashes.entries())await verified('frame-'+i,hash,MAX_PNG);
+              return {generated_id:id,original:room.sha256,kind:'hop',frames:motion.hashes};
+            }catch{ /* Keep the verified original when an optional file is unavailable. */ }
+            return {generated_id:id,original:room.sha256,kind:'static',frames:[]};
+          }
+          requireValid(hop && /^frame-[0-5]$/.test(slot));
+          return verified(slot,motion.hashes[Number(slot.slice(-1))],MAX_PNG);
+        }));
+      } catch {return null;}
     },
     async image(id,part) {
       if(!isId(id) || !MOODS.includes(part)) return null;

@@ -29,7 +29,7 @@ async function readSources(files) {
   let found;
   if(files.length===1 && /\.zip$/i.test(files[0].name)) {
     const {extractCharacterZip}=await import('/parts-lab/zip-import.mjs');
-    found=await extractCharacterZip(files[0]);
+    found=await extractCharacterZip(files[0],{room:Boolean($('registeredRoomLink'))});
   } else {
     found={};
     for(const file of files) {
@@ -139,7 +139,7 @@ async function prepare(files) {
   }
   const fallback=EXPRESSIONS.filter(role=>!canvases[role]);
   for(const role of ROLES)atlases[role]=canvases[role]?await pngBlob(canvases[role]):atlases.ready;
-  return {atlases,kind,partCount:Object.keys(sources).length,fallback};
+  return {atlases,kind,room:sources.room,partCount:ALL.filter(role=>sources[role]).length,fallback};
 }
 
 async function preview(atlases) {
@@ -187,7 +187,7 @@ export function mountPngDropRegistration({onRegistered}) {
       if(current!==revision)return;
       await preview(result.atlases);
       if(current!==revision)return;
-      selected=result.atlases;
+      selected=result;
       summary.textContent=result.partCount+'種類の画像パーツを認識しました（'+
         (result.kind==='grid'?'3列×2行':result.kind==='strip'?'横6コマ':'静止画を6コマ化')+
         '）。'+(result.fallback.length?result.fallback.join('・')+'には通常の顔（ready）を使います。':'')+
@@ -274,11 +274,17 @@ export function mountPngDropRegistration({onRegistered}) {
     const timer=setTimeout(()=>controller.abort(),20000);
     try {
       const parts={};
-      for(const role of ROLES)parts[role]=await base64(selected[role]);
+      for(const role of ROLES)parts[role]=await base64(selected.atlases[role]);
+      let room;
+      if(selected.room){
+        const {filename,original,motion}=selected.room;
+        room={filename,original:await base64(original)};
+        if(motion)room.motion={manifest:motion.manifest,frames:await Promise.all(motion.frames.map(base64))};
+      }
       const response=await fetch(API,{
         method:'POST',mode:'same-origin',cache:'no-store',redirect:'error',
         signal:controller.signal,headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({name:label,parts}),
+        body:JSON.stringify({name:label,parts,room}),
       });
       if(!response.ok)throw error(response.status===422 ?
         '画像を登録できません。透明背景やサイズを確認してください。' :

@@ -16,6 +16,7 @@ tunnel-config/
 
 # Local game snapshots (not shared source files)
 local_state/
+/s7-profiles/
 
 # Sites checkout has its own Git history and hosting source repository
 sites/creature-lab-20261029/

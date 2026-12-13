@@ -265,7 +265,7 @@ test('advanced practice restores the ticket, result and review day, then clears 
   const pendingKey='creature.advanced-practice.pending.v1';
   const snapshot={mode:'PRACTICE_SYNTHETIC_ONLY',final_coins:10100,profit_coins:100,max_drawdown_pct:0,
     decisions:Array.from({length:12},()=>({price:100,signals:{mine:'LONG'}})),equity_path:Array(13).fill(10100)};
-  let predictions=0, xp=0, state='missing';
+  let predictions=0, xp=0, state='missing', statusUnavailable=false;
   const output=(value,status=200)=>({ok:status===200,status,json:async()=>value});
   const practiceApi=(path,body)=>{
     if(path==='/api/practice'){
@@ -276,7 +276,10 @@ test('advanced practice restores the ticket, result and review day, then clears 
     if(path==='/api/growth')return output({revision:Number(xp>0),slots:[{slot:'mine',level:1,xp,achievements:[]}]});
     if(!path.startsWith('/api/training/'))return;
     assert.equal(body.ticket,token);
-    if(path.endsWith('/status'))return output({state,...(state==='pending'?{result:snapshot}:{})});
+    if(path.endsWith('/status')){
+      if(statusUnavailable)return output({error:'一時的に確認できません'},503);
+      return output({state,...(state==='pending'?{result:snapshot}:{})});
+    }
     if(path.endsWith('/discard')){
       state='discarded';
       return output({state});
@@ -296,7 +299,18 @@ test('advanced practice restores the ticket, result and review day, then clears 
   assert.match(page.get('dayCount').textContent,/^1 \/ 12/);
   await page.get('days').children[3].fire();
   assert.deepEqual([...data],[[pendingKey,`${token}:3`]]);
+  statusUnavailable=true;
   page=await reload();
+  assert.deepEqual(page.calls.filter(({body})=>body),[{path:'/api/training/status',body:{ticket:token}}]);
+  assert.match(page.get('status').textContent,/受取券を確認できません/);
+  assert.deepEqual([...data],[[pendingKey,`${token}:3`]]);
+  assert.equal(page.get('play').disabled,true);
+  assert.equal(xp,0);
+  statusUnavailable=false;
+  await page.fire('refreshGrowth');
+  assert.deepEqual(page.calls.filter(({body})=>body),Array.from({length:2},()=>({
+    path:'/api/training/status',body:{ticket:token},
+  })));
   assert.equal(page.get('advancedEntry').open,true);
   assert.equal(page.get('result').hidden,false);
   assert.match(page.get('dayCount').textContent,/^4 \/ 12/);

@@ -3,6 +3,9 @@
  * XP persistence. Python is a read-only model forecaster only.
  * No broker calls, V6 writes, public binding or client-supplied predictions.
  */
+import {IMPORTED_CHARACTER_ID, MAX_IMPORTED_REQUEST, MAX_IMPORTED_VISUAL_EDIT_REQUEST} from './imported-characters.mjs';
+import {createPreview, previewNav} from './v7/preview.mjs';
+import {isDeepStrictEqual} from 'node:util';
 import {createServer} from 'node:http';
 import {createChatGPTPlanDialogue, validateDialogueInput, validateDialogueResult} from './chatgpt-dialogue.mjs';
 import {randomBytes} from 'node:crypto';
@@ -37,6 +40,9 @@ import {createLocalCharacterCreator,validateRegistration} from './character-demo
 import {createUserPngImporter,validateUserPngPayload} from './user-png-import.mjs';
 import {readAppearanceCatalog, readAppearanceImage, isValidAppearanceId} from './appearance.mjs';
 
+const NEXT_OPEN_PAGE='/next-open-practice';
+const NEXT_OPEN_API='/api'+NEXT_OPEN_PAGE;
+const isNextOpenPath=path=>path===NEXT_OPEN_PAGE || path.startsWith(NEXT_OPEN_PAGE+'/') || path.startsWith(NEXT_OPEN_API+'/');
 const ACTIVE_CHARACTER_API='/api/active-character';
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const BRIDGE = fileURLToPath(new URL('./predict_bridge.py', import.meta.url));
@@ -81,9 +87,16 @@ const ARTWORK_LAB = new Map([
 const ARTWORK_LAB_CSP = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'none'; object-src 'none'; worker-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 // Fixed routes, no user-controlled filenames or filesystem access.
 const PARTS_LAB = new Map([
+  ['/parts-lab/local-part-registration.mjs', new URL('./parts-lab/local-part-registration.mjs', import.meta.url)],
   ['/parts-lab/preview.html', new URL('./parts-lab/preview.html', import.meta.url)],
   ['/parts-lab/preview.js', new URL('./parts-lab/preview.js', import.meta.url)],
+  ['/parts-lab/accessory-options.mjs', new URL('./parts-lab/accessory-options.mjs', import.meta.url)],
+  ['/parts-lab/accessory-overlay.mjs', new URL('./parts-lab/accessory-overlay.mjs', import.meta.url)],
   ['/parts-lab/zip-import.mjs', new URL('./parts-lab/zip-import.mjs', import.meta.url)],
+]);
+const V7_PARTS_LAB = new Map([
+  ['/parts-lab/preview.html', new URL('./parts-lab/v7-preview.html', import.meta.url)],
+  ['/parts-lab/preview.js', new URL('./parts-lab/v7-preview.js', import.meta.url)],
 ]);
 const PARTS_LAB_CSP = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; object-src 'none'; worker-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const UPSTREAM = 'http://127.0.0.1:8765';
@@ -145,12 +158,14 @@ function modelPlanFromSnapshot(source, trainedModel = null) {
   return {base_model: source.state.model, models};
 }
 
-export async function pythonPredict(models) {
+export const pythonPredict = models => runPythonBridge(BRIDGE, models);
+
+async function runPythonBridge(script, models) {
   // execFile never runs a shell; only model settings, not arbitrary code.
   // stdin is supplied through a spawned process rather than command args.
   const {spawn} = await import('node:child_process');
   return new Promise((resolveResult, rejectResult) => {
-    const child = spawn('python3', ['-B', BRIDGE],
+    const child = spawn('python3', ['-B', script],
       {cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe']});
     const timeout = setTimeout(() => child.kill('SIGKILL'), 5000);
     let stdout = '', stderr = '', capped = false;
@@ -168,7 +183,8 @@ export async function pythonPredict(models) {
       try {resolveResult(JSON.parse(stdout));}
       catch {rejectResult(failure('予測結果が不正です'));}
     });
-    child.stdin.end(JSON.stringify(models));
+    child.stdin.on('error', () => child.kill('SIGKILL'));
+    child.stdin.end(JSON.stringify(models)+'\n');
   });
 }
 
@@ -368,7 +384,8 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
                                   predict = pythonPredict, historicalPredict = pythonHistoricalPredict,
                                   quickPracticeSnapshot = null, quickPracticePredict = null,
                                   quickPracticeHistory = null,
-                                  advancedSynthetic = null,
+                                  advancedSynthetic = null, unifiedPreview = null,
+                                  registerLocalPart = null, nextOpenPractice = null, characterModelStore = null, roomCommand = null, importedCharacterStore = null,
                                   historicalBatchPredict = pythonMarketBatchPredict,
                                   adjustedSplitPredict = pythonAdjustedSplitPredict,
                                   companionStore = createCompanionStore(),
@@ -376,7 +393,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
                                   lookStore = createLookStore(),
                                   artworkStore = createArtworkStore(),
                                   artworkExpressionStore = createArtworkExpressionStore(),
-                                  catalogRoot, activeCharacterStore = createActiveCharacterStore(),
+                                  catalogRoot, registeredRoom = false, windowsProfile = false, activeCharacterStore = createActiveCharacterStore(),
                                   independentPartReader = process.platform==='linux' ? createIndependentPartReader() : null,
                                   equipmentStore = process.platform==='linux' ? createCharacterEquipmentStore() : null,
                                   accessoryAnalysisStore = process.platform==='linux' ? createAccessoryAnalysisStore() : null,
@@ -404,7 +421,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
     if (typeof html!=='string' || !html.trim()) throw Error('History unavailable');
     return html;
   }
-  const characterDemos=createCharacterDemoCatalog(catalogRoot);
+  const characterDemos=createCharacterDemoCatalog(catalogRoot,{windowsProfile});
   const isRegisteredDemo=async id=>(await characterDemos.list()).some(item=>item.generated_id===id);
   let demoImagesInFlight=0;
   let independentPartBusy=false;
@@ -441,6 +458,40 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
     if(!derived.applied.length)throw failure('表示中の装備に使える保存済み分析設定がありません。装備と分析設定を確認してください',422);
     return derived;
   }
+  async function readNextOpenSelection(signal) {
+    const [snapshot,companion,active]=await Promise.all([loadSnapshot(),companionStore.read(),activeCharacterStore.read()]);
+    const id=active.active_demo_id;
+    const demo=id===null ? null : (await characterDemos.list()).find(item=>item.generated_id===id);
+    if(id!==null && !demo) throw failure('表示中の登録キャラを確認できません',422);
+    const character={id,name:demo?.name ?? companion.companion?.name ?? '私の相棒'};
+    const savedModel=characterModelStore && demo ? await characterModelStore.read(id) : null;
+    const baseline=savedModel?.parameters ?? demo?.initial_parameters ?? validateLabModel(applyCompanion(modelPlanFromSnapshot(snapshot,null),companion).models.mine);
+    let context=null, accessory=null, gear=null;
+    let accessory_error='装備の分析を使うには登録キャラを選んでください。';
+    if(demo && equipmentStore && independentPartReader && accessoryAnalysisStore) {
+      const [equipment,saved]=await Promise.all([equipmentStore.read(id,signal),accessoryAnalysisStore.read(signal)]);
+      gear=equipmentRecord(equipment,id);
+      context=validateAnalysisContext({character_id:id,active_revision:active.revision,
+        equipment_revision:gear.revision,expected_revision:analysisRecord(saved).revision});
+      try {
+        const analysis=await readPracticeAnalysis(context,baseline,signal);
+        accessory={model:validateLabModel(analysis.candidate),applied:analysis.applied};
+        accessory_error=null;
+      } catch(error) {
+        if(error.status!==422) throw error;
+        accessory_error=error.message;
+      }
+    } else if(demo) {
+      accessory_error='この環境では装備の分析を使えません。';
+    }
+    const revisions=labRevisions(snapshot,companion);
+    const [after,currentCompanion,currentActive]=await Promise.all([loadSnapshot(),companionStore.read(),activeCharacterStore.read()]);
+    if(!sameLabRevisions(revisions,labRevisions(after,currentCompanion)) ||
+       active.revision!==currentActive.revision || id!==currentActive.active_demo_id) throw analysisChanged();
+    return {character,baseline,accessory,accessory_error,gear,context,revisions,active_revision:active.revision,
+      ...(savedModel && {character_model:{...savedModel,active_revision:active.revision}})};
+  }
+
   async function readRegistrationContent(context,timestamp,signal) {
     const [snapshot,companion,fingerprints]=await Promise.all([loadSnapshot(),companionStore.read(),registrationFingerprints()]);
     const original=modelPlanFromSnapshot(snapshot,null);
@@ -487,6 +538,37 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
     return item.expires <= Date.now() ? 'expired' : 'pending';
   }
 
+  async function readV7EffectiveActors(actors) {
+    if (!accessoryAnalysisStore || !equipmentStore || !independentPartReader) return actors;
+    async function readInputs() {
+      const [listing, saved, ...equipment] = await Promise.all([
+        independentPartReader.list(), accessoryAnalysisStore.read(),
+        ...actors.map(({id}) => equipmentStore.read(id)),
+      ]);
+      return {catalog:analysisCatalog(listing.parts), policy:analysisRecord(saved),
+        equipment:equipment.map((record, i) => equipmentRecord(record, actors[i].id))};
+    }
+    // Model writes and V7 pins share the profile queue. Equipment and policy
+    // writes use separate stores, so check both actors' revisions in a second
+    // pass, along with the catalog identities and hashes that have no revision.
+    const inputs = await readInputs();
+    if (!isDeepStrictEqual(inputs, await readInputs())) throw analysisChanged();
+    return actors.map((actor, i) => ({...actor, parameters:deriveAccessoryAnalysis(
+      actor.parameters, inputs.policy.policies, inputs.equipment[i].parts, inputs.catalog).candidate}));
+  }
+  const equipmentEnabled=Boolean((process.platform==='linux' || windowsProfile) && equipmentStore && independentPartReader);
+  const quickAccessoryEnabled=Boolean(equipmentEnabled && accessoryAnalysisStore);
+  const windowsSettingsOnly=windowsProfile && Boolean(characterModelStore);
+  const nextOpenEnabled=(process.platform==='linux' && nextOpenPractice!==null) || windowsSettingsOnly;
+  let nextOpenInFlight=0;
+  const roomWorker = fileURLToPath(new URL('./v7/next_update.py',import.meta.url));
+  const preview = unifiedPreview && createPreview({
+    catalog: characterDemos, active: activeCharacterStore, store: characterModelStore, json, getBody,
+    effectiveActors: readV7EffectiveActors,
+    defaultModel: async () => applyCompanion(modelPlanFromSnapshot(await loadSnapshot(),null),
+      await companionStore.read()).models.mine,
+    command: input => (roomCommand ?? (data => runPythonBridge(roomWorker,data)))({...input,database:unifiedPreview}),
+  });
   const server = createServer(async (req, res) => {
     const port = server.address()?.port;
     if (!safeLocal(req, port)) return json(res, 403, {error: 'ローカルの同一画面からのみ利用できます'});
@@ -502,6 +584,51 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       return json(res, 400, {error: 'リクエストURLが不正です'});
     }
     const rawPath = req.url.split('?')[0];
+    if (preview && (path === '/v7' || path.startsWith('/v7/'))) return preview(req,res,path);
+    if (preview && (path === '/api/model-lab/historical' ||
+        ['/historical','/batch-history','/adjusted-split'].some(suffix => path === ACCESSORY_ANALYSIS_API+suffix)))
+      return json(res,404,{error:'見つかりません'});
+    if (nextOpenEnabled && (isNextOpenPath(rawPath) || isNextOpenPath(path))) {
+      if (req.url!==path) return json(res,404,{error:'翌朝の売買練習を開けません'});
+      if (nextOpenInFlight>=2) return json(res,429,{error:'翌朝の売買練習を処理中です'});
+      nextOpenInFlight++;
+      const controller=new AbortController();
+      const cancel=()=>controller.abort();
+      res.once('close',cancel);
+      try {
+        const {serveNextOpenAsset,nextOpenSetupView}=await import('./s115-practice.mjs');
+        const readSelection=()=>readNextOpenSelection(controller.signal);
+        if (req.method==='GET') {
+          if (!windowsSettingsOnly && characterModelStore && path===NEXT_OPEN_API+'/comparison') return json(res,200,await nextOpenPractice.comparison());
+          if (path===NEXT_OPEN_API+'/status') return json(res,200,windowsSettingsOnly ? {run:null} : await nextOpenPractice.status());
+          if (path===NEXT_OPEN_API+'/setup') return json(res,200,nextOpenSetupView(await readSelection()));
+          if (await serveNextOpenAsset(res,path,Boolean(characterModelStore), Boolean(preview && !windowsSettingsOnly), preview ? previewNav(NEXT_OPEN_PAGE) : '',windowsSettingsOnly)) return;
+        }
+        const saveModel=characterModelStore && path===NEXT_OPEN_API+'/character-model';
+        if (req.method==='POST' && (saveModel || (!windowsSettingsOnly && [NEXT_OPEN_API+'/start',NEXT_OPEN_API+'/step'].includes(path)))) {
+          if (req.headers.origin!==`http://${req.headers.host}`) throw failure('ローカルの同一画面からのみ利用できます',403);
+          const deadline=setTimeout(()=>req.destroy(),6000);
+          let payload;
+          try {payload=await getBody(req,saveModel ? 4096 : 256);}
+          finally {clearTimeout(deadline);}
+          if (saveModel) return json(res,200,await characterModelStore.exclusive(async()=>
+            characterModelStore.save(payload,await activeCharacterStore.read(),isRegisteredDemo)));
+          if (path===NEXT_OPEN_API+'/start') {
+            const start=()=>nextOpenPractice.start(payload,readSelection);
+            return json(res,201,await (characterModelStore ? characterModelStore.exclusive(start) : start()));
+          }
+          return json(res,200,await nextOpenPractice.step(payload));
+        }
+        return json(res,404,{error:'翌朝の売買練習を開けません'});
+      } catch(error) {
+        if (!error.status) console.error('Next-open practice failed', error);
+        if (!res.destroyed) return json(res,error.status ?? 503,{error:error.status ? error.message : '翌朝の売買練習を処理できません'});
+      } finally {
+        res.off('close',cancel);
+        nextOpenInFlight--;
+      }
+      return;
+    }
     if (req.method==='GET' && path==='/windows-practice-history' && renderHistory) {
       try {
         const html=await readQuickPracticeHistory();
@@ -514,12 +641,16 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       }
     }
     if (ACCESSORY_ANALYSIS_ASSETS.has(rawPath) || ACCESSORY_ANALYSIS_ASSETS.has(path)) {
-      if (req.method!=='GET' || req.url!==path || process.platform!=='linux' || !accessoryAnalysisStore ||
+      if (req.method!=='GET' || req.url!==path || !quickAccessoryEnabled ||
           (req.headers.origin!==undefined && req.headers.origin!==`http://${req.headers.host}`)) {
         return json(res,404,{error:'分析実験を開けません'});
       }
       try {
-        const body=await readFile(ACCESSORY_ANALYSIS_ASSETS.get(path));
+        let body=await readFile(ACCESSORY_ANALYSIS_ASSETS.get(path));
+        if(preview && path==='/accessory-analysis.html') {
+          body=Buffer.from(body.toString().replace('</style>',
+            'section[aria-labelledby="historical-title"], section[aria-labelledby="batch-title"], section[aria-labelledby="adjusted-split-title"], section[aria-labelledby="registration-title"], section[aria-labelledby="synthetic-snapshot-title"] {display:none}\n</style>'));
+        }
         res.writeHead(200,{'Content-Type':path.endsWith('.html')?'text/html; charset=utf-8':path.endsWith('.json')?'application/json; charset=utf-8':'text/javascript; charset=utf-8',
           'Content-Length':body.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
           'X-Frame-Options':'DENY','Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer',
@@ -548,7 +679,8 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       const save=write && path===ACCESSORY_ANALYSIS_API;
       const info=req.method==='GET' && path===ACCESSORY_ANALYSIS_API;
       if ((!compare && !historical && !batchHistory && !adjustedSplit && !save && !info && !registration && !inspectRegistration) ||
-          req.url!==path || process.platform!=='linux' || (registration && !accessoryRegistrationStore) ||
+          req.url!==path || (process.platform!=='linux' && !(quickAccessoryEnabled && (info || save || compare))) ||
+          (registration && !accessoryRegistrationStore) ||
           (inspectRegistration && !accessoryEvaluationReadiness) ||
           (!registrationList && !inspectRegistration && (!accessoryAnalysisStore || !independentPartReader || !equipmentStore))) {
         return json(res,404,{error:'装飾品の分析実験を利用できません'});
@@ -712,8 +844,7 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
         return json(res,403,{error:'ローカルの同一画面からのみ利用できます'});
       }
       const id=/^\/api\/character-equipment\/v1\/(cp_[0-9a-f]{32})$/.exec(rawPath)?.[1];
-      if (!id || req.url!==path || (!save && req.method!=='GET') || process.platform!=='linux' ||
-          !equipmentStore || !independentPartReader) {
+      if (!id || req.url!==path || (!save && req.method!=='GET') || !equipmentEnabled) {
         return json(res,404,{error:'登録キャラの装備設定を利用できません'});
       }
       if (equipmentInFlight>=2) return json(res,429,{error:'装備設定を処理中です'});
@@ -779,13 +910,16 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       });
       if (req.method!=='POST') return json(res,404,{error:'見つかりません'});
       if (userPngImporter===null) return json(res,501,{error:'PNGの登録はLinux側で行ってください'});
+      if(windowsProfile && req.headers.origin!==`http://${req.headers.host}`)
+        return json(res,403,{error:'ローカルの同一画面からのみ利用できます'});
       if (userPngImportBusy) return json(res,429,{error:'別のPNGを登録中です'});
       let payload;
-      try {payload=validateUserPngPayload(await getBody(req,3*1024*1024));}
+      try {payload=validateUserPngPayload(await getBody(req,(registeredRoom?15:3)*1024*1024));}
       catch(error) {
         const status=error?.status||400;
         return json(res,status,{error:status>=500?'PNGの入力を確認できません':error.message});
       }
+      if(!registeredRoom && Object.hasOwn(payload,'room'))return json(res,400,{error:'Room registration is unavailable'});
       userPngImportBusy=true;
       try {
         const saved=await userPngImporter(payload);
@@ -849,9 +983,13 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       if (req.headers.origin!==undefined && req.headers.origin!==`http://${req.headers.host}`) {
         return json(res,403,{error:'ローカルの同一画面からのみ利用できます'});
       }
+      const register=req.method==='POST' && rawPath===INDEPENDENT_PARTS_API+'/register';
       const imageId=/^\/api\/independent-parts\/(pt_[0-9a-f]{32})\/part\.png$/.exec(rawPath)?.[1];
-      if (req.method!=='GET' || req.url!==path || (!imageId && path!==INDEPENDENT_PARTS_API) ||
-          process.platform!=='linux' || !independentPartReader) {
+      if(register && req.headers.origin!==`http://${req.headers.host}`)
+        return json(res,403,{error:'ローカルの同一画面からのみ利用できます'});
+      if (req.url!==path || !(register ? registerLocalPart :
+          req.method==='GET' && (imageId || path===INDEPENDENT_PARTS_API)) ||
+          !(process.platform==='linux' || windowsProfile) || !independentPartReader) {
         return json(res,404,{error:'保存済みパーツ一覧を利用できません'});
       }
       // Same-origin script requests only. Navigation, image tags and preloads lack this header.
@@ -864,7 +1002,14 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       const cancel=()=>controller.abort();
       res.once('close',cancel);
       try {
-        if (!imageId) {
+        if(register) {
+          const deadline=setTimeout(()=>req.destroy(),6000);
+          let input;
+          try {input=await getBody(req,710000);}
+          finally {clearTimeout(deadline);}
+          const part=await registerLocalPart(input,characterDemos,controller.signal);
+          if(!res.destroyed)return json(res,201,part);
+        } else if (!imageId) {
           const entries=await independentPartReader.list(controller.signal);
           if (!res.destroyed) return json(res,200,entries);
         } else {
@@ -874,8 +1019,9 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
           res.setHeader('X-Creature-Part-SHA256',part.sha256);
           return artworkImage(res,{mime:'image/png',bytes:part.bytes});
         }
-      } catch {
-        if (!res.destroyed) return json(res,503,{error:'保存済みパーツの整合性を確認できませんでした'});
+      } catch(error) {
+        const status=[400,404,413,415,422].includes(error?.status) ? error.status : 503;
+        if (!res.destroyed) return json(res,status,{error:status===503?'保存済みパーツの整合性を確認できませんでした':error.message});
       } finally {
         res.off('close',cancel);
         independentPartBusy=false;
@@ -891,6 +1037,16 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
       res.setHeader('X-Content-Type-Options','nosniff');
       if (req.method==='GET' && rawPath===path) {
         if (rawPath===CHARACTER_DEMOS_API) return json(res,200,await characterDemos.list());
+        const roomRoute=/^\/api\/character-demos\/(cp_[0-9a-f]{32})\/room\/(catalog|original\.png|frame-[0-5]\.png)$/.exec(rawPath);
+        if(registeredRoom && roomRoute){
+          const [,id,file]=roomRoute;
+          const result=await characterDemos.room(id,file.replace(/\.png$/,''));
+          if(!result)return json(res,404,{error:'部屋の素材が見つかりません'});
+          if(file==='catalog')return json(res,200,result);
+          res.setHeader('X-Character-Id',id);
+          res.setHeader('X-Asset-SHA256',result.sha256);
+          return artworkImage(res,{mime:'image/png',bytes:result.bytes});
+        }
         const route=/^\/api\/character-demos\/(cp_[0-9a-f]{32})\/(body|ready|happy|cautious)\.png$/.exec(rawPath);
         if (route) {
           if (demoImagesInFlight>=2) {
@@ -961,11 +1117,82 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
         inFlight--;
       }
     }
+    if (importedCharacterStore && [rawPath,path].some(target=>target==='/api/imported-characters' ||
+        target.startsWith('/api/imported-characters/'))) {
+      if (path !== rawPath || (req.method === 'POST' &&
+          (req.url !== rawPath || req.headers.origin !== 'http://'+req.headers.host)))
+        return json(res,403,{error:'ローカルの同一画面からのみ利用できます'});
+      const accessoriesPath='/api/imported-characters/accessories';
+      if(rawPath===accessoriesPath && req.method==='GET') {
+        try {return json(res,200,await importedCharacterStore.listAccessories());}
+        catch {return json(res,503,{error:'アクセサリー一覧を読み込めません'});}
+      }
+      if (rawPath==='/api/imported-characters' && req.method==='GET') {
+        try {return json(res,200,await importedCharacterStore.list());}
+        catch {return json(res,503,{error:'ZIPキャラ一覧を読み込めません'});}
+      }
+      const prefix='/api/imported-characters/image/';
+      if (req.method==='GET' && rawPath.startsWith(prefix)) {
+        const id=rawPath.slice(prefix.length);
+        if (!IMPORTED_CHARACTER_ID.test(id))return json(res,404,{error:'画像が見つかりません'});
+        try{return artworkImage(res,await importedCharacterStore.image(id));}
+        catch(error){return json(res,error?.status===404?404:503,{error:'画像が見つかりません'});}
+      }
+      const editPrefix='/api/imported-characters/visual-edit/';
+      if(rawPath.startsWith(editPrefix)) {
+        const target=rawPath.slice(editPrefix.length);
+        const restore=target.endsWith('/restore');
+        const id=restore?target.slice(0,-'/restore'.length):target;
+        if(!IMPORTED_CHARACTER_ID.test(id)||(restore&&req.url!==rawPath))
+          return json(res,404,{error:'キャラが見つかりません'});
+        if(req.headers.origin && req.headers.origin!==`http://${req.headers.host}`)
+          return json(res,403,{error:'ローカルの同一画面からのみ利用できます'});
+        if(restore&&req.method!=='POST') {
+          res.setHeader('Allow','POST');
+          return json(res,405,{error:'POSTで送信してください'});
+        }
+        if(!['GET','POST'].includes(req.method))
+          return json(res,404,{error:'キャラが見つかりません'});
+        if(inFlight>=2)return json(res,429,{error:'処理が混雑しています'});
+        inFlight++;
+        try {
+          const result=req.method==='GET'?await importedCharacterStore.visualEdit(id):
+            restore?await importedCharacterStore.restorePortrait(id,await getBody(req,1024)):
+            await importedCharacterStore.updatePortrait(id,await getBody(req,MAX_IMPORTED_VISUAL_EDIT_REQUEST));
+          return json(res,200,result);
+        }catch(error){
+          const status=error?.status??503;
+          return json(res,status,{error:status>=500?'保存済みのキャラ画像を処理できません':error.message});
+        }finally{inFlight--;}
+      }
+      if(!['/api/imported-characters/register',accessoriesPath].includes(rawPath) || req.method!=='POST')
+        return json(res,404,{error:'見つかりません'});
+      if(inFlight>=2)return json(res,429,{error:'処理が混雑しています'});
+      inFlight++;
+      try {
+        if(rawPath===accessoriesPath)
+          return json(res,200,await importedCharacterStore.addAccessory(await getBody(req)));
+        const payload=await getBody(req,MAX_IMPORTED_REQUEST);
+        return json(res,201,await importedCharacterStore.register(payload));
+      }catch(error){
+        const status=error?.status??503;
+        return json(res,status,{error:status>=500?'ローカルの登録情報を保存できません':error.message});
+      }finally{inFlight--;}
+    }
     if (rawPath.startsWith('/parts-lab/') || path.startsWith('/parts-lab/')) {
-      const asset = PARTS_LAB.get(rawPath);
+      const asset = (preview && V7_PARTS_LAB.get(rawPath)) || PARTS_LAB.get(rawPath);
       if (req.method !== 'GET' || !asset) return json(res, 404, {error: '見つかりません'});
       try {
-        const bytes = await readFile(asset);
+        let bytes = await readFile(asset);
+        if (preview && rawPath === '/parts-lab/preview.html')
+          bytes = Buffer.from(bytes.toString().replace('<main>', '<main>'+previewNav(rawPath)));
+        if (registerLocalPart && rawPath === '/parts-lab/preview.html') {
+          const registration=await readFile(new URL('./parts-lab/local-part-registration.html',import.meta.url),'utf8');
+          bytes=Buffer.from(bytes.toString()
+            .replace('<button id="loadSavedParts"',()=>registration+'<button id="loadSavedParts"')
+            .replace('</head>','<script type="module" src="/parts-lab/local-part-registration.mjs"></script></head>')
+            .replace('カタログへのパーツ登録は非公開MCPで行います。',''));
+        }
         res.writeHead(200, {
           'Content-Type': rawPath.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/javascript; charset=utf-8',
           'Content-Length': bytes.length, 'Cache-Control': 'no-store',
@@ -1143,13 +1370,29 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
         console.error('Creature Lab static asset read failed', error);
         return json(res, 503, {error: 'ゲーム画面を読み込めません'});
       }
+      if (preview && path === '/quick-home.mjs')
+        body=Buffer.concat([body,await readFile(new URL('./s121-home.js',import.meta.url))]);
+      if (preview && !script) {
+        const {journeyNav,journeyStyle}=await import('./s121-guide.mjs');
+        body=Buffer.from(body.toString()
+          .replace('<section class="panel front-character"',previewNav('/game')+journeyNav(false,windowsSettingsOnly)+'<section class="panel front-character"')
+          .replace('</style>',journeyStyle +
+            '#labMarketRun,#labMarketReplay,#labMarketResult {display:none}</style>')
+          .replace(/<p class="lab-hint">過去株価の取得元：[^<]*<\/p>/,'')
+          .replace('CREATURE LAB · NODE PRACTICE','Creature Lab · V7 · 架空相場')
+          .replace(/<a href="https?:\/\/[^"]+"[^>]*>([^<]*)<\/a>/g, '<span>$1</span>'));
+      }
+      if (registeredRoom && !script) {
+        body=Buffer.from(body.toString().replace('<select id="generatedAvatarSelect"',
+          '<a id="registeredRoomLink" href="/v7">部屋で読みくらべる</a><select id="generatedAvatarSelect"'));
+      }
       if (!script && chatgptDialogue !== null) {
         body = Buffer.from(body.toString('utf8').replace('data-chatgpt-dialogue="disabled"', 'data-chatgpt-dialogue="enabled"'));
       }
       if (!script && chatgptClient !== null) {
         body = Buffer.from(body.toString('utf8').replace('data-chatgpt-session="disabled"', 'data-chatgpt-session="enabled"'));
       }
-      if (!script && process.platform !== 'linux') {
+      if (!script && process.platform !== 'linux' && !quickAccessoryEnabled) {
         body = Buffer.from(body.toString('utf8')
           .replace('<a href="/accessory-analysis.html">装備の分析ルールを設定する</a>', '装備の分析ルール設定はLinux専用のため、Windowsプレビューでは利用できません。')
           .replace('<a href="/accessory-analysis.html">装飾品の分析重みを比較する（実験）</a>', '装飾品の分析重み比較（実験）はLinux専用のため、Windowsプレビューでは利用できません。'));
@@ -1181,7 +1424,8 @@ export function createGameServer({store = createGrowthStore(), loadSnapshot,
         throw failure('JSONオブジェクトを指定してください', 400);
       }
       if (path === ACTIVE_CHARACTER_API) {
-        const record=await activeCharacterStore.save(payload,isRegisteredDemo);
+        const activate=()=>activeCharacterStore.save(payload,isRegisteredDemo);
+        const record=await (characterModelStore ? characterModelStore.exclusive(activate) : activate());
         return json(res,200,{...record,available:record.active_demo_id!==null});
       }
       if (path === '/api/companion') return json(res, 200, await companionStore.save(payload));

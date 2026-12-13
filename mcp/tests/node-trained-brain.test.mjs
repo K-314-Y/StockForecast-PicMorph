@@ -112,7 +112,7 @@ class Element{
 const gameJs=await readFile(new URL('../../game_runtime/demo.mjs',import.meta.url),'utf8');
 const gameHtml=await readFile(new URL('../../game_runtime/demo.html',import.meta.url),'utf8');
 test('UI selects a saved brain separately from appearance and pins execution attribution',async()=>{
-  const elements=new Map(),calls=[];
+  const elements=new Map(),calls=[],storageCalls=[];
   const get=k=>{if(!elements.has(k))elements.set(k,new Element());return elements.get(k)};
   const fetchFake=async(path,opt)=>{
     const body=opt?.body?JSON.parse(opt.body):undefined;
@@ -131,7 +131,13 @@ test('UI selects a saved brain separately from appearance and pins execution att
     throw Error('Unexpected request: '+path);
   };
   get('adventureMode').value='solo';
-  runInNewContext(gameJs,{document:{getElementById:get,createElement:()=>new Element()},fetch:fetchFake});
+  const sessionStorage={
+    getItem:key=>{storageCalls.push(['get',key]);return null;},
+    setItem:(key,value)=>storageCalls.push(['set',key,value]),
+    removeItem:key=>storageCalls.push(['remove',key]),
+  };
+  runInNewContext(gameJs,{document:{getElementById:get,createElement:()=>new Element()},fetch:fetchFake,
+    window:{sessionStorage}});
   await new Promise(resolve=>setImmediate(resolve));
   await get('loadBrains').fire();
   assert.equal(get('brainSelect').children.length,2);
@@ -145,5 +151,6 @@ test('UI selects a saved brain separately from appearance and pins execution att
   assert.match(get('modelJudgmentHeading').textContent,/保存した練習版/);
   assert.match(gameHtml,/外見を選ぶ/);
   assert.match(gameHtml,/練習に使う予測モデルを選ぶ/);
-  assert.doesNotMatch(gameJs,/localStorage|sessionStorage|indexedDB/);
+  assert.doesNotMatch(gameJs,/localStorage|indexedDB/);
+  assert.deepEqual(storageCalls,[['get','creature.advanced-practice.pending.v1']]);
 });

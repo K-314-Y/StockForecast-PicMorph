@@ -75,8 +75,10 @@ async function saveSafe(file,state){
     await handle.sync();
     await handle.close();handle=null;
     await rename(tmp,file);
-    const dir=await open(dirname(file),'r');
-    try{await dir.sync();}finally{await dir.close();}
+    if (process.platform !== 'win32') {
+      const dir=await open(dirname(file),'r');
+      try{await dir.sync();}finally{await dir.close();}
+    }
   }finally{
     if(handle)await handle.close();
     await unlink(tmp).catch(error=>{if(error.code!=='ENOENT')throw error;});

@@ -1,0 +1,19 @@
+<details id="localPartRegistration">
+<summary id="localPartTitle">確認済みの切り出しPNGをカタログに登録</summary>
+<form id="localPartForm" method="post" action="/api/independent-parts/register" aria-labelledby="localPartTitle">
+  <p class="hint">元の登録キャラと同じ位置・色の透過PNG（192×208）を選び、表示を確認して登録してください。</p>
+  <label>元の登録キャラ<select name="source_id" required></select></label>
+  <label>元の画像<select name="source_part"><option value="body">体</option><option value="ready">通常</option><option value="happy">うれしい</option><option value="cautious">しんぱい</option></select></label>
+  <label>元のコマ（0〜5）<input name="frame" type="number" min="0" max="5" value="0" required></label>
+  <label>切り出しPNG<input name="cutout" type="file" accept="image/png,.png" required></label>
+  <canvas id="localPartPreview" width="192" height="208" aria-label="選んだ切り出しPNGのプレビュー" hidden></canvas>
+  <label>種類ID（例 my-part.ribbon）<input name="kind_id" autocapitalize="none" spellcheck="false" pattern="[a-z][a-z0-9\-]*(\.[a-z][a-z0-9\-]*)+" maxlength="64" placeholder="my-part.ribbon" required></label>
+  <label>重ねる位置<select name="layer_anchor"><option value="base">体</option><option value="outfit">服</option><option value="face">顔</option><option value="hair">髪</option></select></label>
+  <label>利用根拠<select name="basis"><option value="original">自作</option><option value="license">ライセンス</option><option value="permission">許諾</option></select></label>
+  <label>権利者<input name="holder" maxlength="120" required></label>
+  <label>ライセンス・許諾の参照情報<input name="reference" maxlength="240"></label>
+  <label><input name="reviewed" type="checkbox" required>プレビューと利用権利を確認した</label>
+  <button type="submit" disabled>このパーツを登録する</button>
+  <p id="localPartStatus" class="hint" role="status"></p>
+</form>
+</details>

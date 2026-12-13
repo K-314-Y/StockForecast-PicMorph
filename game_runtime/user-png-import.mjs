@@ -10,7 +10,7 @@ const failure=(message,status=400)=>Object.assign(Error(message),{status});
 
 export function validateUserPngPayload(value) {
   if(!value || typeof value!=='object' || Array.isArray(value) ||
-     Object.keys(value).sort().join(',')!=='name,parts') throw failure('名前とPNG4枚を選んでください');
+     !['name,parts','name,parts,room'].includes(Object.keys(value).sort().join(','))) throw failure('名前とPNG4枚を選んでください');
   const name=value.name;
   if(typeof name!=='string' || name!==name.trim() || [...name].length<1 ||
     [...name].length>16 || /[\p{Cc}\p{Cf}]/u.test(name) ||
