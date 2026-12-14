@@ -87,7 +87,7 @@ def run(db, request):
     reviewed = {key for (key,) in db.execute("SELECT id FROM forecasts WHERE review IS NOT NULL")}
     done = {key for (key,) in db.execute("SELECT id FROM intervals WHERE status='settled'")}
     if reviewed != done:
-        return {"error": "保存済みの予測結果と家具コインの精算状態が一致しません"}
+        return {"error": "保存済みの予測結果とコインの精算状態が一致しません"}
     current = next((key for key in INTERVALS if key not in done), INTERVALS[-1])
     if action == "state":
         interval = current

@@ -33,7 +33,7 @@ function renderFurniture(){
   }
   el('effect').textContent=sofaEffect;
   const state=sofaState;
-  el('inventory').textContent='家具コイン '+state.furniture_coin_balance+' 枚 ｜ '+
+  el('inventory').textContent='コイン '+state.furniture_coin_balance+' 枚 ｜ '+
     (state.purchase_state==='owned'?(state.placed?'ソファ配置中':'ソファ所有'):'ソファ未購入');
   el('buy').disabled=state.purchase_state!=='available';
   el('place').disabled=state.purchase_state!=='owned'||state.placed;
