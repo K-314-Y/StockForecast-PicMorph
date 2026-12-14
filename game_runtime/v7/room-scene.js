@@ -117,6 +117,14 @@ export function passPower(elapsed, reduced) {
   return Math.max(0, Math.min(100, Math.round(100 * (1 - Math.abs(progress - 1)))));
 }
 
+export function passResult(reply) {
+  if (!reply) return '記録を確認できません';
+  if (reply.capped) return 'キャッチ！ 1時間の報酬は上限です';
+  if (reply.duplicate) return 'このパスは記録済みです';
+  if (reply.outcome === 'catch') return 'キャッチ！ コイン＋3枚';
+  return reply.outcome === 'short' ? 'あと少し！ 弱かったよ' : '通りすぎた！ 強かったよ';
+}
+
 export function passFrame(origin, contact, outcome, elapsed, reduced) {
   const caught = outcome === 'catch';
   const reach = caught ? 1 : outcome === 'short' ? 0.55 : 1.29;

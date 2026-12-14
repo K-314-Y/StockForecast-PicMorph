@@ -58,11 +58,13 @@ export function createPreview({catalog, active, store, defaultModel, effectiveAc
       if (action === 'pass') {
         if (req.url !== path) return json(res,400,{error:'無効なURLです'});
         const input = await getBody(req,512);
-        if (!input || Object.keys(input).sort().join() !== 'distance,power' ||
+        if (!input || Object.keys(input).sort().join() !== 'distance,power,roundId' ||
+            typeof input.roundId !== 'string' || input.roundId.length !== 36 ||
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(input.roundId) ||
             !['near','far'].includes(input.distance) ||
             !Number.isInteger(input.power) || input.power < 0 || input.power > 100)
           return json(res,400,{error:'パスの強さを確認してください'});
-        const result = await store.exclusive(()=>command({action,power:input.power,distance:input.distance}));
+        const result = await store.exclusive(()=>command({action,roundId:input.roundId,power:input.power,distance:input.distance}));
         return json(res,result.error ? 409 : 200,result);
       }
       if (functionalFurniture) {

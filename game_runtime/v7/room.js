@@ -1,4 +1,4 @@
-import {demoScene, passFrame, passPower, registeredPose, roomImages} from './room-scene.js';
+import {demoScene, passResult, passFrame, passPower, registeredPose, roomImages} from './room-scene.js';
 
 const $=id=>document.getElementById(id); const ns='http://www.w3.org/2000/svg';
 const names={walk:'跳ねて移動',idle:'待機',approach:'ソファへ移動',sit:'ソファで停止',leave:'ソファから離れる'};
@@ -160,7 +160,7 @@ export function enablePass(zones, registered, submit){
   const ball=$('pass-ball'), result=$('pass-result');
   const group=registered?actor.g:$('demo-mint');
   const others=document.querySelectorAll('main > section:not(#room), .dock');
-  let animation, power, distance, origin, contact, phase='closed';
+  let animation, roundId, power, distance, origin, contact, phase='closed';
   function move([x,y]){
     ball.setAttribute('cx',x);
     ball.setAttribute('cy',y);
@@ -176,6 +176,7 @@ export function enablePass(zones, registered, submit){
   open.hidden=false;
   open.onclick=()=>{
     if(phase!=='closed')return;
+    roundId=crypto.randomUUID();
     phase='aim';
     const x=registered?actor.x:demoScene(demoTime,reducedMotion.matches).mint.x;
     const y=registered?actor.y:387;
@@ -241,10 +242,8 @@ export function enablePass(zones, registered, submit){
     result.textContent='パス！';
     const [low,high]=zones[distance];
     const outcome=power<low?'short':power>high?'over':'catch';
-    const [reply]=await Promise.all([submit({distance,power}).catch(()=>null),flight(outcome)]);
-    if(!reply)result.textContent='記録を確認できません';
-    else if(reply.outcome==='catch')result.textContent=reply.credit?'キャッチ！ コイン＋2枚':'キャッチ！ 今日は獲得済み';
-    else result.textContent=reply.outcome==='short'?'あと少し！ 弱かったよ':'通りすぎた！ 強かったよ';
+    const [reply]=await Promise.all([submit({roundId,distance,power}).catch(()=>null),flight(outcome)]);
+    result.textContent=passResult(reply);
     phase='result';
     close.disabled=false;
     close.focus({preventScroll:true});
