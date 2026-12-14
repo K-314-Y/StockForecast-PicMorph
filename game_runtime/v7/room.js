@@ -1,4 +1,4 @@
-import {demoScene, registeredPose, roomImages} from './room-scene.js';
+import {demoScene, passFrame, passPower, registeredPose, roomImages} from './room-scene.js';
 
 const $=id=>document.getElementById(id); const ns='http://www.w3.org/2000/svg';
 const names={walk:'跳ねて移動',idle:'待機',approach:'ソファへ移動',sit:'ソファで停止',leave:'ソファから離れる'};
@@ -104,7 +104,7 @@ document.addEventListener('visibilitychange',()=>{ last=0; });
 actors.forEach(resetActor);
 setPaused(paused);
 function frame(now){
-  if(last && !paused && !document.hidden){
+  if(last && $('pass').hidden && !paused && !document.hidden){
     const dt=Math.min((now-last)/1000,.05);
     if(!reducedMotion.matches){
       step(dt);
@@ -150,4 +150,110 @@ export async function loadRegisteredActor(actorIndex,id){
 
     for(const url of urls)if(url!==original.url)URL.revokeObjectURL(url);
   }
+}
+
+// Freeze the existing pose and placement. No second sprite or catch-specific frames.
+export function enablePass(zones, registered, submit){
+  const actor=actors[0];
+  if(registered && actor.asset.mode==='empty')return;
+  const open=$('pass-open'), panel=$('pass'), stop=$('pass-stop'), close=$('pass-close');
+  const ball=$('pass-ball'), result=$('pass-result');
+  const group=registered?actor.g:$('demo-mint');
+  const others=document.querySelectorAll('main > section:not(#room), .dock');
+  let animation, power, distance, origin, contact, phase='closed';
+  function move([x,y]){
+    ball.setAttribute('cx',x);
+    ball.setAttribute('cy',y);
+  }
+  function meter(start){
+    function tick(now){
+      power=passPower(now-start,reducedMotion.matches);
+      $('pass-mark').style.left=power+'%';
+      animation=requestAnimationFrame(tick);
+    }
+    tick(start);
+  }
+  open.hidden=false;
+  open.onclick=()=>{
+    if(phase!=='closed')return;
+    phase='aim';
+    const x=registered?actor.x:demoScene(demoTime,reducedMotion.matches).mint.x;
+    const y=registered?actor.y:387;
+    distance=y>=300?'near':'far';
+    const [low,high]=zones[distance];
+    $('pass-distance').textContent=distance==='near'?'近く':'遠く';
+    $('pass-zone').style.left=low+'%';
+    $('pass-zone').style.width=(high-low)+'%';
+    origin=[x<320?426:170,422];
+    contact=[x,y-(registered?36:50)];
+    move(origin);
+    ball.setAttribute('visibility','visible');
+    if(registered)$('room-demo').setAttribute('visibility','hidden');
+    others.forEach(node=>node.inert=true);
+    panel.hidden=false;
+    stop.hidden=false;
+    result.textContent='';
+    stop.focus();
+    meter(performance.now());
+  };
+  function finish(){
+    if(phase==='flight'||phase==='closed')return;
+    cancelAnimationFrame(animation);
+    phase='closed';
+    panel.hidden=true;
+    ball.setAttribute('visibility','hidden');
+    $('room-demo').removeAttribute('visibility');
+    others.forEach(node=>node.inert=false);
+    open.focus({preventScroll:true});
+  }
+  close.onclick=finish;
+  function flight(outcome){
+    const reduced=reducedMotion.matches;
+    const start=performance.now();
+    const transform=group.getAttribute('transform');
+    let reacting=false, returning=false;
+    return new Promise(resolve=>{
+      function draw(now){
+        const frame=passFrame(origin,contact,outcome,now-start,reduced);
+        move(frame.ball);
+        if(frame.reacting){
+          if(!reacting)result.textContent='キャッチ！';
+          reacting=true;
+          group.setAttribute('transform',`translate(0 ${-frame.lift}) ${transform}`);
+        }
+        if(frame.returning && !returning){
+          returning=true;
+          group.setAttribute('transform',transform);
+          result.textContent='おかえし！';
+        }
+        if(frame.done)resolve();
+        else animation=requestAnimationFrame(draw);
+      }
+      draw(start);
+    });
+  }
+  stop.onclick=async()=>{
+    if(phase!=='aim')return;
+    phase='flight';
+    cancelAnimationFrame(animation);
+    stop.hidden=true;
+    close.disabled=true;
+    result.textContent='パス！';
+    const [low,high]=zones[distance];
+    const outcome=power<low?'short':power>high?'over':'catch';
+    const [reply]=await Promise.all([submit({distance,power}).catch(()=>null),flight(outcome)]);
+    if(!reply)result.textContent='記録を確認できません';
+    else if(reply.outcome==='catch')result.textContent=reply.credit?'キャッチ！ コイン＋2枚':'キャッチ！ 今日は獲得済み';
+    else result.textContent=reply.outcome==='short'?'あと少し！ 弱かったよ':'通りすぎた！ 強かったよ';
+    phase='result';
+    close.disabled=false;
+    close.focus({preventScroll:true});
+  };
+  panel.addEventListener('keydown',event=>{
+    if(event.key==='Escape')finish();
+    if(event.code==='Space' && event.target===stop){
+      event.preventDefault();
+      if(!event.repeat)stop.click();
+    }
+  });
 }

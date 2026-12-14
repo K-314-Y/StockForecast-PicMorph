@@ -1,4 +1,5 @@
 """Pinned, one-step forecasts and settlement for the dedicated V7 profile."""
+from datetime import datetime, timedelta, timezone
 from contextlib import contextmanager
 from functools import partial
 import subprocess
@@ -16,10 +17,13 @@ from model_record import model_from_record
 from challenge import KEYS, _simulate
 from v7 import functional_furniture as furniture
 
+JST = timezone(timedelta(hours=9))
+PASS_ZONES = {"near": [26, 46], "far": [54, 74]}
+
 MARKET = "v7-fixed-12-v1"
 INTERVALS = [f"{MARKET}/{day:02}" for day in range(1, len(FUTURE) + 1)]
 READ_ONLY = ("state", "inspect", "reveal", "furniture_state")
-ACTIONS = (*READ_ONLY, "init", "read", "settle", "buy", "place", "store",
+ACTIONS = (*READ_ONLY, "pass", "init", "read", "settle", "buy", "place", "store",
            "furniture_place", "furniture_remove")
 
 
@@ -69,6 +73,30 @@ def settlement_status(pre, result, missing):
     return "awaiting_settlement" if pre else "unpinned"
 
 
+def wallet_state(db, room):
+    wallet = room.snapshot()
+    wallet["placed"] = wallet["purchase_state"] == "owned" and bool(db.execute("SELECT 1 FROM placement WHERE id='sofa_001'").fetchone())
+    return wallet
+
+
+def play_pass(db, room, request):
+    power = request.get("power")
+    distance = request.get("distance")
+    if (set(request) != {"action", "power", "distance"} or type(power) is not int
+            or not 0 <= power <= 100 or distance not in ("near", "far")):
+        return {"error": "パスの強さを確認してください"}
+    low, high = PASS_ZONES[distance]
+    outcome = "short" if power < low else "over" if power > high else "catch"
+    credit = 0
+    if outcome == "catch":
+        day = datetime.now(JST).date().isoformat()
+        if db.execute("INSERT OR IGNORE INTO pass_days VALUES (?)", (day,)).rowcount:
+            if db.execute("UPDATE wallet SET balance=balance+2 WHERE id=1").rowcount != 1:
+                raise ValueError("missing room wallet")
+            credit = 2
+    return dict(outcome=outcome, credit=credit, wallet=wallet_state(db, room))
+
+
 def run(db, request):
     action = request["action"]
     db.execute("BEGIN" if action in READ_ONLY else "BEGIN IMMEDIATE")
@@ -77,12 +105,15 @@ def run(db, request):
         db.execute("CREATE TABLE IF NOT EXISTS forecasts(id TEXT PRIMARY KEY, actors TEXT NOT NULL, forecast TEXT NOT NULL, review TEXT)")
         db.execute("CREATE TABLE IF NOT EXISTS placement(id TEXT PRIMARY KEY)")
         db.execute("CREATE TABLE IF NOT EXISTS missing_close_attempts(id TEXT PRIMARY KEY)")
+        db.execute("CREATE TABLE IF NOT EXISTS pass_days(day TEXT PRIMARY KEY)")
         furniture.initialize(db, seed_test_ownership=request.get("seed_test_furniture") is True)
         return {}
     if action in ("furniture_state", "furniture_place", "furniture_remove"):
         return furniture.command(db, action, request.get("item"))
     # The schema was initialized at launch. Reads do not run Room initialization.
     room = ProfileRoom(db)
+    if action == "pass":
+        return play_pass(db, room, request)
     interval = request.get("interval")
     reviewed = {key for (key,) in db.execute("SELECT id FROM forecasts WHERE review IS NOT NULL")}
     done = {key for (key,) in db.execute("SELECT id FROM intervals WHERE status='settled'")}
@@ -136,8 +167,9 @@ def run(db, request):
         db.execute("INSERT OR IGNORE INTO placement VALUES('sofa_001')")
     elif action == "store":
         db.execute("DELETE FROM placement WHERE id='sofa_001'")
-    wallet = room.snapshot()
-    wallet["placed"] = wallet["purchase_state"] == "owned" and bool(db.execute("SELECT 1 FROM placement WHERE id='sofa_001'").fetchone())
+    wallet = wallet_state(db, room)
+    if action == "state":
+        wallet["passZones"] = PASS_ZONES
     return dict(interval=interval, intervals=INTERVALS[:min(len(done) + 1, len(INTERVALS))], comparison=pre,
                 settlementStatus=settlement_status(pre, result, missing), finalized=result is not None, wallet=wallet)
 

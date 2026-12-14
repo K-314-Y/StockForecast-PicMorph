@@ -104,8 +104,15 @@
     <ellipse cx="40" cy="387" rx="12" ry="6" transform="rotate(-25 40 387)"/>
   </g>
 </g>
+<!-- pass start --><circle id="pass-ball" visibility="hidden" aria-hidden="true" r="10" fill="#fffaf2" stroke="#73519f" stroke-width="3"/><!-- pass end -->
 </svg>
-<figcaption class="room-caption"><small>おへやデモ</small> <strong id="room-caption">会えてうれしいね</strong></figcaption>
+<figcaption class="room-caption"><small>おへやデモ</small> <strong id="room-caption">会えてうれしいね</strong><!-- pass start --><button type="button" id="pass-open" hidden>パス遊び</button><!-- pass end --></figcaption>
+<!-- pass start --><div id="pass" hidden>
+<button type="button" id="pass-stop"><span id="pass-distance"></span> · しま模様で止める（Space）
+<span id="pass-track" aria-hidden="true"><span id="pass-zone"></span><span id="pass-mark"></span></span></button>
+<strong id="pass-result" role="status"></strong>
+<button type="button" id="pass-close">閉じる</button>
+</div><!-- pass end -->
 </figure></section>
 <section tabindex="-1" class="panel" id="companions"><h2>相棒</h2>
 <div class="pair"><div class="actor"><img id="portraitA" alt=""><label>現在の主役<select id="primary"></select></label><small><span id="sa"></span> · <span id="aa"></span></small></div>

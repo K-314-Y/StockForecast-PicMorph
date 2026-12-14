@@ -51,10 +51,20 @@ export function createPreview({catalog, active, store, defaultModel, effectiveAc
         return json(res,200,await command({action:'state'}));
       const action = path.slice('/v7/'.length);
       const functionalFurniture = ['furniture_state','furniture_place','furniture_remove'].includes(action);
-      if (!functionalFurniture && !['inspect','read','settle','reveal','buy','place','store'].includes(action))
+      if (!functionalFurniture && !['pass','inspect','read','settle','reveal','buy','place','store'].includes(action))
         return json(res,404,{error:'画面が見つかりません'});
       if (req.method !== 'POST' || req.headers.origin !== 'http://'+req.headers.host)
         return json(res,403,{error:'ゲーム画面から操作してください'});
+      if (action === 'pass') {
+        if (req.url !== path) return json(res,400,{error:'無効なURLです'});
+        const input = await getBody(req,512);
+        if (!input || Object.keys(input).sort().join() !== 'distance,power' ||
+            !['near','far'].includes(input.distance) ||
+            !Number.isInteger(input.power) || input.power < 0 || input.power > 100)
+          return json(res,400,{error:'パスの強さを確認してください'});
+        const result = await store.exclusive(()=>command({action,power:input.power,distance:input.distance}));
+        return json(res,result.error ? 409 : 200,result);
+      }
       if (functionalFurniture) {
         if (req.url !== path) return json(res,400,{error:'無効なURLです'});
         const input = await getBody(req,512);
