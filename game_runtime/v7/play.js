@@ -1,4 +1,4 @@
-import {loadRegisteredActor,showFurniture} from './room.js';
+import {enablePass,loadRegisteredActor,showFurniture} from './room.js';
 import {mountStrategyComparison} from './strategy-card.mjs';
 const el=id=>document.getElementById(id);
 const portraitUrl=id=>'/api/character-demos/'+encodeURIComponent(id)+'/room/original.png';
@@ -33,7 +33,7 @@ function renderFurniture(){
   }
   el('effect').textContent=sofaEffect;
   const state=sofaState;
-  el('inventory').textContent='家具コイン '+state.furniture_coin_balance+' 枚 ｜ '+
+  el('inventory').textContent='コイン '+state.furniture_coin_balance+' 枚 ｜ '+
     (state.purchase_state==='owned'?(state.placed?'ソファ配置中':'ソファ所有'):'ソファ未購入');
   el('buy').disabled=state.purchase_state!=='available';
   el('place').disabled=state.purchase_state!=='owned'||state.placed;
@@ -79,12 +79,12 @@ function display(state){
 }
 async function start(){
   const {actors,active,activeRevision}=await api('actors');
-  if(actors.length<2) throw Error('異なる部屋用キャラを2体登録してください');
+  const loading=[];
   const query=new URLSearchParams(location.search);
   const primary=actors.find(a=>a.id===query.get('id'))??actors.find(a=>a.id===active)??actors[0];
   const other=actors.filter(a=>a!==primary);
   const partner=other.find(a=>a.id===query.get('partner'))??other[0];
-  if(primary.id!==active){
+  if(primary && primary.id!==active){
     const link=document.querySelector('nav a[href$="#ai-settings"]');
     link.textContent=primary.name+'に切り替えて作戦を変える';
     link.onclick=async event=>{
@@ -99,6 +99,7 @@ async function start(){
     };
   }
   for(const [index,key,a] of [[0,'primary',primary],[1,'partner',partner]]){
+    if(!a)continue;
     const select=el(key);
     for(const entry of key==='primary'?actors:other)select.add(new Option(entry.name,entry.id));
     select.value=a.id; el(index?'portraitB':'portraitA').src=portraitUrl(a.id);
@@ -115,14 +116,19 @@ async function start(){
     el('prediction-pair').append(card);
     select.onchange=()=>{
       query.set(key==='primary'?'id':'partner',select.value);
-      if(key==='primary' && select.value===partner.id)query.set('partner',primary.id);
+      if(key==='primary' && select.value===partner?.id)query.set('partner',primary.id);
       sessionStorage.setItem('v7-room-selector',key);
       location.assign('/v7?'+query);
     };
-    void loadRegisteredActor(index,a.id);
+    loading.push(loadRegisteredActor(index,a.id));
   }
   const scene=el('scene');
   const initial=await api('state');
+  Promise.all(loading).then(()=>enablePass(initial.wallet.passZones,Boolean(primary),async data=>{
+    const reply=await api('pass',data);
+    wallet(reply.wallet);
+    return reply;
+  }));
   let busy=false;
   const act=(name,getData)=>async()=>{
     if(busy)return;
@@ -136,7 +142,8 @@ async function start(){
       if(functional){
         furniture=result;
         renderFurniture();
-      }else display(result);
+      }else if(partner)display(result);
+      else wallet(result.wallet);
     }catch(e){
       if(functional){
         furniture=null;
@@ -172,6 +179,13 @@ async function start(){
       ? act('furniture_place',()=>({item:item.value}))
       : act('furniture_remove',()=>({}));
     el(name).onclick=()=>item.value==='sofa'?sofaAction():functionalAction();
+  }
+  if(!partner){
+    wallet(initial.wallet);
+    el('message').textContent='予測には異なる部屋用キャラを2体登録してください';
+    scene.add(new Option('第'+initial.intervals.length+'区間',initial.interval));
+    scene.disabled=true;
+    return;
   }
   display(initial);
   const selector=sessionStorage.getItem('v7-room-selector');

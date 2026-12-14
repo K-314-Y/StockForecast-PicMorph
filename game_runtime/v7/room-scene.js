@@ -110,3 +110,35 @@ export function roomImages(id,urls,signal){
   }
   return {original:()=>imageFor('original'),motionFor};
 }
+
+// One sweep in each direction. The displayed integer is also the submitted power.
+export function passPower(elapsed, reduced) {
+  const progress = Math.max(0, elapsed) / (reduced ? 2400 : 1450) % 2;
+  return Math.max(0, Math.min(100, Math.round(100 * (1 - Math.abs(progress - 1)))));
+}
+
+export function passResult(reply) {
+  if (!reply) return '記録を確認できません';
+  if (reply.capped) return 'キャッチ！ 1時間の報酬は上限です';
+  if (reply.duplicate) return 'このパスは記録済みです';
+  if (reply.outcome === 'catch') return 'キャッチ！ コイン＋3枚';
+  return reply.outcome === 'short' ? 'あと少し！ 弱かったよ' : '通りすぎた！ 強かったよ';
+}
+
+export function passFrame(origin, contact, outcome, elapsed, reduced) {
+  const caught = outcome === 'catch';
+  const reach = caught ? 1 : outcome === 'short' ? 0.55 : 1.29;
+  const duration = reduced ? 260 : 650;
+  const hold = 340;
+  const returning = caught && elapsed >= duration + hold;
+  const reacting = caught && elapsed >= duration && !returning;
+  const legTime = returning ? elapsed - duration - hold : elapsed;
+  const part = Math.min(1, Math.max(0, legTime / duration));
+  const progress = reduced ? Math.round(part) : part;
+  const fraction = reach * (returning ? 1 - progress : progress);
+  const x = origin[0] + (contact[0] - origin[0]) * fraction;
+  const y = origin[1] + (contact[1] - origin[1]) * fraction;
+  const arc = reduced ? 0 : 42 * Math.sin(Math.PI * progress);
+  const lift = reacting && !reduced ? 9 * Math.sin(Math.PI * (elapsed - duration) / hold) : 0;
+  return {ball: [x, y - arc], reacting, returning, lift, done: part === 1 && (!caught || returning)};
+}

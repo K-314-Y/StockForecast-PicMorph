@@ -91,3 +91,17 @@ button,summary,select{cursor:pointer}button:disabled{color:#786d68;background:#f
 @media(min-width:740px){
   .prediction-pair,.cl-v12-readings{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+.room-caption:has(#pass-open:not([hidden])){align-items:center;flex-wrap:wrap;font-size:.84rem}
+#pass-open,#pass button{padding:5px 9px;font-size:.8rem}
+#pass-open{background:var(--mint)}
+#pass:not([hidden]){display:flex;align-items:center;gap:6px;margin-top:8px;color:#415e4c;font-size:.8rem}
+#pass-stop{flex:1;background:var(--cream);touch-action:manipulation}
+#pass-result{flex:1;text-align:center}
+#pass-result:empty{display:none}
+#pass-track{display:block;position:relative;margin:5px;background:var(--lavender);height:12px;border-radius:6px}
+#pass-zone,#pass-mark{position:absolute;height:100%;top:0}
+#pass-zone{border-inline:2px solid #415e4c;background:repeating-linear-gradient(120deg,#acd7be 0 4px,var(--mint) 4px 8px)}
+#pass-mark{height:18px;top:-3px;border:2px solid #513832;border-radius:3px;transform:translateX(-50%)}
+.room-view:has(#pass:not([hidden])) .room-caption{display:none}
+@media(max-width:360px){#pass button{font-size:.75rem;padding-inline:5px}}
