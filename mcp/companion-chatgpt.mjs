@@ -15,6 +15,7 @@ import {resolve} from 'node:path';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {z} from 'zod';
+import {roomSpriteArtDirection} from './room-sprite-art-direction.mjs';
 import {validateArtworkImage,MAX_ARTWORK_FILE} from '../game_runtime/artwork.mjs';
 
 export const CHATGPT_MCP_PORT = 8896;
@@ -23,7 +24,7 @@ const READ_ONLY_TOOLS = new Set([
   'get_my_character_sheet','get_my_companion','get_my_look','get_my_artwork',
   'get_my_creature_growth','list_my_trained_brains',
 ]);
-const FULL_TOOL_COUNT = 18;
+const FULL_TOOL_COUNT = 19;
 const API = 'http://127.0.0.1:8890';
 const MAX_REQUEST_BYTES = 8192;
 const MAX_RESPONSE_BYTES = 65536;
@@ -347,7 +348,7 @@ export function makeCompanionChatGptMcp({apiBase=API,readOnly=false,segmentRevie
     {instructions:readOnly
       ? 'Creature Labの非公開・読み取り専用メタデータ接続。保存済みキャラ、外見、画像の登録状況、育成、学習済みキャラ一覧のみ確認できる。名前やXPも個人情報として扱う。保存・プレビュー・画像本体の転送はできない。'
       :
-      '自作キャラを会話で設計する。get_my_character_sheet で今の設定をまとめて確認し、保存済みイラストは view_my_artwork_image で画像として確認できる。inspect_character_image_for_parts→preview_segment_candidateで部位候補を見せ、ユーザー確認後だけsave_segment_candidateを使う。切り出し方式はプレビューのmethodで確認できる。提案時は preview_my_companion で未保存の架空相場練習を行い、本人が保存を希望した設定だけ save_my_companion/save_my_look で確定。オリジナルのキャラ画像は generate_character_parts でローカル作成し、package_character_parts でブラウザ用ZIPにまとめられる。実取引・V6変更・XP操作なし。'}
+      '自作キャラを会話で設計する。get_my_character_sheet で今の設定をまとめて確認し、保存済みイラストは view_my_artwork_image で画像として確認できる。inspect_character_image_for_parts→preview_segment_candidateで部位候補を見せ、ユーザー確認後だけsave_segment_candidateを使う。切り出し方式はプレビューのmethodで確認できる。提案時は preview_my_companion で未保存の架空相場練習を行い、本人が保存を希望した設定だけ save_my_companion/save_my_look で確定。オリジナルのキャラ画像は generate_character_parts でローカル作成し、package_character_parts でブラウザ用ZIPにまとめられる。部屋用の絵を作る依頼では get_room_sprite_art_direction で描き分けの指示を先に取得する。実取引・V6変更・XP操作なし。'}
   );
   // Explicit metadata allowlist: readOnlyHint alone also permits previews/images.
   const registerTool=(name,config,handler)=>{
@@ -601,6 +602,15 @@ export function makeCompanionChatGptMcp({apiBase=API,readOnly=false,segmentRevie
     annotations:{...localWrite,idempotentHint:true},
   },(input,extra)=>characterParts('register',input,extra?.signal,path=>
     'ローカルのデモ用メタデータを '+path+'/demo.json に記録しました。パーツラボを開くか再読み込みし、Registered Demo Gallery で「このキャラで試す」を選んでください。'));
+  registerTool('get_room_sprite_art_direction',{
+    title:'Creature Lab: 部屋用キャラ画像の生成指示を取得',
+    description:'画像生成前に使う。人型の歩行、ウサギの跳躍、エイの滑空から選び、通常・笑顔・泣き顔・タップ反応と独立4コマの描き分けを指示する日本語プロンプトを返す。画像生成・送信・保存は行わない。',
+    inputSchema:z.object({kind:z.enum(['walk','hop','glide'])}).strict(),
+    annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false},
+  },async({kind})=>{
+    const brief=roomSpriteArtDirection(kind);
+    return {content:[{type:'text',text:brief.prompt_ja}],structuredContent:brief};
+  });
   return server;
 }
 
