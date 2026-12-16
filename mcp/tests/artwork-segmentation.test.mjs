@@ -55,7 +55,7 @@ async function fixture(t,{readOnly=false,http=false}={}) {
  await mkdir(join(dir,'mcp'),{recursive:true});
  await mkdir(join(dir,'game_runtime'),{recursive:true});
  for(const name of ['character_parts.py','character_parts_render.py','import_png_character.py',
-     'artwork_segment.py','segment_onnx.py','independent_parts.py','independent_parts_catalog.py','companion-chatgpt.mjs']) {
+     'artwork_segment.py','segment_onnx.py','independent_parts.py','independent_parts_catalog.py','companion-chatgpt.mjs','room-sprite-art-direction.mjs']) {
    await copyFile(new URL('../'+name,import.meta.url),join(dir,'mcp',name));
  }
  for(const name of ['artwork.mjs','image-validation.mjs'])
@@ -104,7 +104,7 @@ test('MCP previews color-mask PNG without creating files or altering the game',a
  const {dir,id,url,client}=await fixture(t);
  const initial=await(await fetch(url+'/api/active-character')).json();
  const tools=(await client.listTools()).tools;
- assert.equal(tools.length,18);
+ assert.equal(tools.length,19);
  for(const name of ['inspect_character_image_for_parts','preview_segment_candidate','save_segment_candidate'])
   assert(tools.some(x=>x.name===name),name);
  for(const name of ['inspect_character_image_for_parts','preview_segment_candidate'])

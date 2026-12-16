@@ -70,7 +70,7 @@ test('ChatGPT adapter exposes eighteen private tools, never legacy Python mutati
     try {
       const list=await client.listTools();
       const names=list.tools.map(x=>x.name);
-      assert.deepEqual(names.sort(),['get_my_companion','get_my_creature_growth','save_my_companion', 'preview_my_companion','list_my_trained_brains','get_my_look','save_my_look','get_my_artwork','get_my_character_sheet','view_my_artwork_image','generate_character_parts','package_character_parts','register_demo_character','inspect_character_image_for_parts','preview_segment_candidate','save_segment_candidate','register_independent_part','list_independent_parts'].sort());
+      assert.deepEqual(names.sort(),['get_my_companion','get_my_creature_growth','save_my_companion', 'preview_my_companion','list_my_trained_brains','get_my_look','save_my_look','get_my_artwork','get_my_character_sheet','view_my_artwork_image','generate_character_parts','package_character_parts','register_demo_character','inspect_character_image_for_parts','preview_segment_candidate','save_segment_candidate','register_independent_part','list_independent_parts','get_room_sprite_art_direction'].sort());
       assert.equal(names.includes('set_model_parameters'),false);
       const writer=list.tools.find(x=>x.name==='save_my_companion');
       assert.equal(writer.annotations.readOnlyHint,false);

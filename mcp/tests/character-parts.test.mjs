@@ -18,7 +18,7 @@ async function fixture(t) {
     await mkdir(join(root,folder),{recursive:true});
   }
   for(const file of [
-    'mcp/companion-chatgpt.mjs','mcp/character_parts.py','mcp/character_parts_render.py',
+    'mcp/companion-chatgpt.mjs','mcp/room-sprite-art-direction.mjs','mcp/character_parts.py','mcp/character_parts_render.py',
     'game_runtime/artwork.mjs','game_runtime/image-validation.mjs',
   ]) {
     await copyFile(new URL('../../'+file,import.meta.url),join(root,file));
